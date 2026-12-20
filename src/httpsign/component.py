@@ -51,6 +51,8 @@ class Component:
                     "! # $ % & ' * + - . ^ _ ` | ~"
                 )
 
+            object.__setattr__(self, "name", name)
+
         # Validate parameter names and values.
         seen: set[str] = set()
 

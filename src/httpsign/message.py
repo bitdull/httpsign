@@ -29,7 +29,7 @@ type HeaderFields = tuple[HeaderField, ...]
 
 # -------------------------------------------------
 
-@dataclass
+@dataclass(frozen=True)
 class HTTPRequest:
     """Request with the actual target URI and ordered, uncombined HTTP fields."""
 
@@ -38,9 +38,12 @@ class HTTPRequest:
     headers: Sequence[HeaderField]
     body: bytes | BinaryIO | None = None
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "headers", tuple(self.headers))
+
 # -------------------------------------------------
 
-@dataclass
+@dataclass(frozen=True)
 class HTTPResponse:
     """Response with optional original request context for req components."""
 
@@ -48,3 +51,6 @@ class HTTPResponse:
     headers: Sequence[HeaderField]
     body: bytes | BinaryIO | None = None
     request: HTTPRequest | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "headers", tuple(self.headers))

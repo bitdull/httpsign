@@ -24,6 +24,9 @@ class SigningPolicy:
     # Passing a nonce to sing() will override this setting.
     require_nonce: bool = True
 
+    # Include the signature algorithm in the signature.
+    include_alg: bool = True
+
     tag: str | None = None
 
     content_digest_algorithms: tuple[DigestAlgorithm, ...] = ()
@@ -67,9 +70,6 @@ class SigningPolicy:
                 )
 
         # Validate digest algorithms.
-        if not self.content_digest_algorithms:
-            raise ValueError("At least one content digest algorithm must be specified")
-
         for algorithm in self.content_digest_algorithms:
             if not isinstance(algorithm, DigestAlgorithm):
                 raise ValueError(f"Invalid content digest algorithm: {algorithm!r}")
@@ -87,15 +87,20 @@ class SigningPolicy:
         return cls(
             required_components=(
                 Component("@method"),
-                Component("@target-uri"),
+                Component("@scheme"),
+                Component("@authority"),
+                Component("@path"),
+                Component("@query"),
                 Component("content-digest"),
             ),
             optional_components=(
                 Component("content-type"),
+                Component("content-encoding"),
                 Component("authorization"),
             ),
             lifetime=20,
             require_nonce=True,
+            include_alg=True,
             content_digest_algorithms=(DigestAlgorithm.SHA_512,),
         )
 
@@ -111,5 +116,6 @@ class SigningPolicy:
             ),
             lifetime=20,
             require_nonce=True,
+            include_alg=True,
             content_digest_algorithms=(DigestAlgorithm.SHA_512,),
         )
