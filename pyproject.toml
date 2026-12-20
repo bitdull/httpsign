@@ -1,8 +1,9 @@
 [project]
 name = "httpsign"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.1.0.dev1"
+description = "HTTP Message Signatures (RFC 9421) for Python."
 readme = "README.md"
+classifiers = ["Development Status :: 2 - Pre-Alpha"]
 authors = [
     { name = "Neil Smith", email = "neil@nsmith.net" }
 ]

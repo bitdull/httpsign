@@ -2,6 +2,8 @@
 
 HTTP Message Signatures (RFC 9421) for Python.
 
+**Development release:** This library is under active development. Its API may change, and it is not yet suitable for production use.
+
 ## Current scope and limitations
 
 The library currently supports signing HTTP requests. Response signing and signature verification are not yet implemented.

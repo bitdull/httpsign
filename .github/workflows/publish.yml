@@ -1,0 +1,98 @@
+name: Test and publish
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["[0-9]*.[0-9]*.[0-9]*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+
+      - name: Check that tag matches package version
+        if: github.ref_type == 'tag'
+        run: |
+          FILE_VERSION="$(uv version --short)"
+          if [ "$GITHUB_REF_NAME" != "$FILE_VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package version $FILE_VERSION"
+            exit 1
+          fi
+
+      - name: Build distributions
+        run: uv build --no-sources
+
+      - name: Check package metadata
+        run: uvx twine check --strict dist/*
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.13", "3.14", "3.15"]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Download distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist/
+
+      - name: Test the built wheel with crypto support
+        run: |
+          WHEEL="$(ls dist/*.whl)"
+          uv run --isolated --no-project \
+            --with "httpsign[crypto] @ file://$PWD/$WHEEL" \
+            python -m unittest discover -s tests -v
+
+  publish:
+    if: github.ref_type == 'tag' && github.repository == 'bitdull/httpsign'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/httpsign/
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download tested distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
