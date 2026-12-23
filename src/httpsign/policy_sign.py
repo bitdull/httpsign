@@ -1,10 +1,9 @@
+import re
 from dataclasses import dataclass
 from typing import Self
 
-from .component import Component
 from .algorithms import DigestAlgorithm
-
-import re
+from .component import Component
 
 # RFC 8941, Section 3.3.3: Structured Field strings may only
 # contain printable ASCII characters (0x20 to 0x7E).
@@ -13,15 +12,14 @@ TAG_PATTERN = re.compile(r"[\x20-\x7E]*")
 
 @dataclass(frozen=True)
 class SigningPolicy:
-
     required_components: tuple[Component, ...]
     optional_components: tuple[Component, ...] = ()
 
     # Lifetime in seconds.
     lifetime: int | None = None
 
-    # If a nonce is required, one must either be passed to sing() or we'll generate one.
-    # Passing a nonce to sing() will override this setting.
+    # If a nonce is required, one must either be passed to sign() or we'll generate one.
+    # Passing a nonce to sign() will override this setting.
     require_nonce: bool = True
 
     # Include the signature algorithm in the signature.
@@ -34,42 +32,49 @@ class SigningPolicy:
     # -- Validity checks
 
     def __post_init__(self) -> None:
+        for name, components in (
+            ("required_components", self.required_components),
+            ("optional_components", self.optional_components),
+        ):
+            if not isinstance(components, tuple):
+                raise ValueError(f"{name} must be a tuple")
+            if not all(isinstance(component, Component) for component in components):
+                raise ValueError(f"{name} must contain only Component instances")
+
         # Require at least one component to be signed.
         if not self.required_components:
             raise ValueError("At least one required component must be specified")
 
         # Validate component uniqueness, ignoring parameter order.
-        seen = set()
+        seen: set[Component] = set()
 
         for component in (*self.required_components, *self.optional_components):
-            identifier = (
-                component.name,
-                frozenset(component.parameters),
-            )
-
-            if identifier in seen:
+            if component in seen:
                 raise ValueError(f"Duplicate component: {component}")
 
-            seen.add(identifier)
+            seen.add(component)
 
         # Validate signature lifetime.
         if self.lifetime is not None:
             if type(self.lifetime) is not int or self.lifetime <= 0:
                 raise ValueError("Signature lifetime must be a positive integer")
 
-        # Validate nonce configuration.
-        if type(self.require_nonce) is not bool:
-            raise ValueError("include_nonce must be a boolean")
+        # Validate boolean configuration.
+        for name in ("require_nonce", "include_alg"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a boolean")
 
         # Validate signature tag.
         if self.tag is not None:
             if not isinstance(self.tag, str) or not TAG_PATTERN.fullmatch(self.tag):
                 raise ValueError(
-                    f"Invalid signature tag: {self.tag!r}. "
-                    "Tags may only contain printable ASCII characters."
+                    f"Invalid signature tag: {self.tag!r}. Tags may only contain printable ASCII characters."
                 )
 
         # Validate digest algorithms.
+        if not isinstance(self.content_digest_algorithms, tuple):
+            raise ValueError("content_digest_algorithms must be a tuple")
+
         for algorithm in self.content_digest_algorithms:
             if not isinstance(algorithm, DigestAlgorithm):
                 raise ValueError(f"Invalid content digest algorithm: {algorithm!r}")
@@ -79,11 +84,16 @@ class SigningPolicy:
         if len(unique_algorithms) != len(self.content_digest_algorithms):
             raise ValueError("Duplicate content digest algorithms")
 
-
     # -- Default policies
 
     @classmethod
     def default_request(cls) -> Self:
+        """Return the current default request signing policy."""
+        return cls.default_request_v1()
+
+    @classmethod
+    def default_request_v1(cls) -> Self:
+        """Return the version 1 default request signing policy."""
         return cls(
             required_components=(
                 Component("@method"),
@@ -101,6 +111,7 @@ class SigningPolicy:
             lifetime=20,
             require_nonce=True,
             include_alg=True,
+            tag=None,
             content_digest_algorithms=(DigestAlgorithm.SHA_512,),
         )
 
@@ -111,9 +122,7 @@ class SigningPolicy:
                 Component("@status"),
                 Component("content-digest"),
             ),
-            optional_components=(
-                Component("content-type"),
-            ),
+            optional_components=(Component("content-type"),),
             lifetime=20,
             require_nonce=True,
             include_alg=True,

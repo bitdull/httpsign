@@ -1,8 +1,10 @@
-from typing import BinaryIO
-from .algorithms import DigestAlgorithm
 import hashlib
+from typing import BinaryIO
+
+from .algorithms import DigestAlgorithm
 
 _CHUNK_SIZE = 64 * 1024
+
 
 def _calculate_digest(body: bytes | BinaryIO | None, algorithm: DigestAlgorithm) -> bytes:
     """Hash complete content, preserving the position of caller-owned streams."""

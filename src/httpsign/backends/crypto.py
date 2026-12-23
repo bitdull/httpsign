@@ -1,9 +1,10 @@
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, hmac
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, padding, rsa, utils
 
 from ..algorithms import SignatureAlgorithm
 from ..signer import Signer
-
+from ..verifier import Verifier
 
 type SigningKey = (
     bytes
@@ -13,6 +14,17 @@ type SigningKey = (
     | mldsa.MLDSA44PrivateKey
     | mldsa.MLDSA65PrivateKey
     | mldsa.MLDSA87PrivateKey
+)
+
+
+type VerificationKey = (
+    bytes
+    | rsa.RSAPublicKey
+    | ec.EllipticCurvePublicKey
+    | ed25519.Ed25519PublicKey
+    | mldsa.MLDSA44PublicKey
+    | mldsa.MLDSA65PublicKey
+    | mldsa.MLDSA87PublicKey
 )
 
 
@@ -87,3 +99,86 @@ class CryptoSigner(Signer):
 
             case _:
                 raise ValueError(f"Signing key is incompatible with {self._algorithm}")
+
+
+class CryptoVerifier(Verifier):
+    """Verify with a local public key or HMAC secret using cryptography."""
+
+    def __init__(
+        self,
+        key: VerificationKey,
+        *,
+        algorithm: SignatureAlgorithm | str,
+        key_id: str,
+    ) -> None:
+        self._key = key
+        self._algorithm = SignatureAlgorithm(algorithm)
+        self._key_id = key_id
+
+    @property
+    def algorithm(self) -> SignatureAlgorithm:
+        return self._algorithm
+
+    @property
+    def key_id(self) -> str:
+        return self._key_id
+
+    def verify(self, signature_base: bytes, signature: bytes) -> bool:
+        try:
+            match self._algorithm, self._key:
+                case SignatureAlgorithm.RSA_PSS_SHA512, rsa.RSAPublicKey() as key:
+                    key.verify(
+                        signature,
+                        signature_base,
+                        padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64),
+                        hashes.SHA512(),
+                    )
+
+                case SignatureAlgorithm.RSA_V1_5_SHA256, rsa.RSAPublicKey() as key:
+                    key.verify(signature, signature_base, padding.PKCS1v15(), hashes.SHA256())
+
+                case SignatureAlgorithm.HMAC_SHA256, bytes() as key:
+                    if not key:
+                        raise ValueError("HMAC verification requires a non-empty secret")
+                    mac = hmac.HMAC(key, hashes.SHA256())
+                    mac.update(signature_base)
+                    mac.verify(signature)
+
+                case (
+                    SignatureAlgorithm.ECDSA_P256_SHA256,
+                    ec.EllipticCurvePublicKey() as key,
+                ) if isinstance(key.curve, ec.SECP256R1):
+                    if len(signature) != 64:
+                        return False
+                    r = int.from_bytes(signature[:32], "big")
+                    s = int.from_bytes(signature[32:], "big")
+                    key.verify(utils.encode_dss_signature(r, s), signature_base, ec.ECDSA(hashes.SHA256()))
+
+                case (
+                    SignatureAlgorithm.ECDSA_P384_SHA384,
+                    ec.EllipticCurvePublicKey() as key,
+                ) if isinstance(key.curve, ec.SECP384R1):
+                    if len(signature) != 96:
+                        return False
+                    r = int.from_bytes(signature[:48], "big")
+                    s = int.from_bytes(signature[48:], "big")
+                    key.verify(utils.encode_dss_signature(r, s), signature_base, ec.ECDSA(hashes.SHA384()))
+
+                case SignatureAlgorithm.ED25519, ed25519.Ed25519PublicKey() as key:
+                    key.verify(signature, signature_base)
+
+                case SignatureAlgorithm.ML_DSA_44, mldsa.MLDSA44PublicKey() as key:
+                    key.verify(signature, signature_base)
+
+                case SignatureAlgorithm.ML_DSA_65, mldsa.MLDSA65PublicKey() as key:
+                    key.verify(signature, signature_base)
+
+                case SignatureAlgorithm.ML_DSA_87, mldsa.MLDSA87PublicKey() as key:
+                    key.verify(signature, signature_base)
+
+                case _:
+                    raise ValueError(f"Verification key is incompatible with {self._algorithm}")
+        except InvalidSignature:
+            return False
+
+        return True

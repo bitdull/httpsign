@@ -2,22 +2,21 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-type ComponentParameter = (
-    tuple[Literal["sf", "bs", "tr", "req"], bool]
-    | tuple[Literal["key", "name"], str]
-)
+type ComponentParameter = tuple[Literal["sf", "bs", "tr", "req"], bool] | tuple[Literal["key", "name"], str]
 
-DERIVED_COMPONENTS = frozenset({
-    "@method",
-    "@target-uri",
-    "@authority",
-    "@scheme",
-    "@request-target",
-    "@path",
-    "@query",
-    "@query-param",
-    "@status",
-})
+DERIVED_COMPONENTS = frozenset(
+    {
+        "@method",
+        "@target-uri",
+        "@authority",
+        "@scheme",
+        "@request-target",
+        "@path",
+        "@query",
+        "@query-param",
+        "@status",
+    }
+)
 
 BOOLEAN_PARAMETERS = frozenset({"sf", "bs", "tr", "req"})
 STRING_PARAMETERS = frozenset({"key", "name"})
@@ -26,6 +25,7 @@ STRING_PARAMETERS = frozenset({"key", "name"})
 # (Section 5.6.2). RFC 9421, Section 2.1, additionally requires
 # field names in component identifiers to be lowercase.
 FIELD_NAME_PATTERN = re.compile(r"[a-z0-9!#$%&'*+.^_`|~-]+")
+
 
 @dataclass(frozen=True)
 class Component:
@@ -53,10 +53,17 @@ class Component:
 
             object.__setattr__(self, "name", name)
 
+        # Parameters must be immutable, including each individual pair.
+        if not isinstance(self.parameters, tuple):
+            raise ValueError("Component parameters must be a tuple")
+
         # Validate parameter names and values.
         seen: set[str] = set()
 
-        for name, value in self.parameters:
+        for parameter in self.parameters:
+            if not isinstance(parameter, tuple) or len(parameter) != 2:
+                raise ValueError("Each component parameter must be a two-element tuple")
+            name, value = parameter
             if name in seen:
                 raise ValueError(f"Duplicate parameter: {name}")
 
@@ -81,9 +88,7 @@ class Component:
             allowed = {"sf", "key", "bs", "tr", "req"}
 
         if invalid := seen - allowed:
-            raise ValueError(
-                f"Invalid parameters for {self.name}: {invalid}"
-            )
+            raise ValueError(f"Invalid parameters for {self.name}: {invalid}")
 
         # Query parameter components require a name.
         if self.name == "@query-param" and "name" not in seen:
@@ -103,10 +108,7 @@ class Component:
         if not isinstance(other, Component):
             return NotImplemented
 
-        return (
-                self.name == other.name
-                and frozenset(self.parameters) == frozenset(other.parameters)
-        )
+        return self.name == other.name and frozenset(self.parameters) == frozenset(other.parameters)
 
     def __hash__(self) -> int:
         return hash((self.name, frozenset(self.parameters)))

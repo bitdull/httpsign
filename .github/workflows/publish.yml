@@ -11,6 +11,28 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Check types
+        run: uv run --extra crypto mypy
+
   build:
     runs-on: ubuntu-latest
 
@@ -70,16 +92,25 @@ jobs:
           name: distributions
           path: dist/
 
+      - name: Test the built wheel without crypto support
+        run: |
+          WHEEL="$(ls dist/*.whl)"
+          uv run --isolated --no-project \
+            --with "httpsign @ file://$PWD/$WHEEL" \
+            --with "pytest>=9.0" \
+            python -m pytest tests -v
+
       - name: Test the built wheel with crypto support
         run: |
           WHEEL="$(ls dist/*.whl)"
           uv run --isolated --no-project \
             --with "httpsign[crypto] @ file://$PWD/$WHEEL" \
-            python -m unittest discover -s tests -v
+            --with "pytest>=9.0" \
+            python -m pytest tests -v
 
   publish:
     if: github.ref_type == 'tag' && github.repository == 'bitdull/httpsign'
-    needs: [build, test]
+    needs: [lint, build, test]
     runs-on: ubuntu-latest
     environment:
       name: pypi

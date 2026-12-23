@@ -15,6 +15,41 @@ dependencies = [
 [project.optional-dependencies]
 crypto = ["cryptography>=48.0.0"]
 
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src"]
+python_version = "3.13"
+strict = true
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E4", "E7", "E9", # pycodestyle errors (no formatting rules)
+    "F",   # pyflakes
+    "W",   # pycodestyle warnings
+    "I",   # import sorting
+    "UP",  # pyupgrade
+    "B",   # bugbear
+    "C4",  # comprehensions
+    "RUF", # ruff-specific
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# Component is a frozen dataclass, so it is safe as a parameter default.
+extend-immutable-calls = ["httpsign.component.Component"]
+
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
