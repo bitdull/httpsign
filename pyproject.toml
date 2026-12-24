@@ -1,11 +1,11 @@
 [project]
 name = "httpsign"
-version = "0.1.0.dev2"
+version = "0.1.0a1"
 description = "HTTP Message Signatures (RFC 9421) for Python."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-classifiers = ["Development Status :: 2 - Pre-Alpha"]
+classifiers = ["Development Status :: 3 - Alpha"]
 authors = [
     { name = "Neil Smith", email = "neil@nsmith.net" }
 ]
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-crypto = ["cryptography>=48.0.0"]
+crypto = ["cryptography>=51.0.1"]
 aws = ["boto3>=1.45.7", "mldsa-mu>=2.0.1", "pyasn1>=0.6.5"]
 
 [dependency-groups]
