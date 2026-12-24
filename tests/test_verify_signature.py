@@ -6,7 +6,7 @@ from http_sf import ser as http_sf_ser
 
 from httpsign import verify
 from httpsign.component import Component
-from httpsign.exceptions import InvalidSignatureError, VerificationError
+from httpsign.exceptions import InvalidSignatureError, SignatureInputError, VerificationError, VerificationInputError
 from httpsign.message import HeaderField, HTTPRequest
 from httpsign.policy_verify import VerificationPolicy
 from httpsign.replay_cache import ReplayCache
@@ -105,6 +105,16 @@ class TestVerifySignature:
 
                 self.verifier.verify.assert_called_once_with(self.signature_base, self.signature)
                 assert self.cache.mock_calls == []
+
+    def test_backend_input_error_reclassified(self):
+        failure = SignatureInputError("Signature input exceeds backend limit")
+        self.verifier.verify.side_effect = failure
+        with pytest.raises(VerificationInputError, match="Signature input exceeds backend limit") as error:
+            verify(self.request(), self.verifier, policy=self.policy, replay_cache=self.cache)
+
+        assert error.value.__cause__ is failure
+        self.verifier.verify.assert_called_once_with(self.signature_base, self.signature)
+        assert self.cache.mock_calls == []
 
     def test_backend_failure_propagated(self):
         self.verifier.verify.side_effect = RuntimeError("Backend unavailable")

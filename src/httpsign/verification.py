@@ -14,7 +14,9 @@ from .exceptions import (
     PolicyViolationError,
     ReplayDetectedError,
     SignatureFormatError,
+    SignatureInputError,
     VerificationError,
+    VerificationInputError,
 )
 from .message import HTTPRequest, HTTPResponse
 from .policy_verify import VerificationPolicy
@@ -37,7 +39,7 @@ def verify(
     """Verify a message using a trusted verifier and verification policy.
 
     Return None on success and raise VerificationError for a rejected request.
-    Configuration and backend failures raise their original exceptions.
+    Configuration and operational backend failures raise their original exceptions.
     A nonce is claimed when present and a replay cache is supplied. The
     default policy requires both a nonce and a replay cache.
     """
@@ -208,7 +210,10 @@ def _verify_request(
 
     # -------- Verify the cryptographic signature --------
 
-    verified = verifier.verify(signature_base, signature)
+    try:
+        verified = verifier.verify(signature_base, signature)
+    except SignatureInputError as exc:
+        raise VerificationInputError(str(exc)) from exc
     if type(verified) is not bool:
         raise TypeError("Verifier must return a boolean")
     if not verified:

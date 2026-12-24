@@ -19,7 +19,8 @@ class Verifier(Protocol):
 
         The provider is responsible for algorithm-specific input preparation
         and signature decoding. Return True for a valid signature and False
-        for an invalid signature. Raise an exception if verification cannot be
-        performed.
+        for an invalid signature. Raise SignatureInputError if the supplied
+        input violates a backend constraint. Configuration and operational
+        failures raise their original exceptions.
         """
         ...

@@ -8,7 +8,9 @@ from .exceptions import (
     PolicyViolationError,
     ReplayDetectedError,
     SignatureFormatError,
+    SignatureInputError,
     VerificationError,
+    VerificationInputError,
 )
 from .message import HeaderField, HeaderFields, HTTPRequest, HTTPResponse
 from .policy_sign import SigningPolicy
@@ -39,10 +41,12 @@ __all__ = [
     "ReplayDetectedError",
     "SignatureAlgorithm",
     "SignatureFormatError",
+    "SignatureInputError",
     "SignatureParameters",
     "Signer",
     "SigningPolicy",
     "VerificationError",
+    "VerificationInputError",
     "VerificationPolicy",
     "Verifier",
     "get_unverified_parameters",

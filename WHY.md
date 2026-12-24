@@ -602,6 +602,83 @@ raises an exception. It is important not to silently convert an operational
 failure into an ordinary mismatch; equally, successful verification is never
 inferred from the absence of a provider exception alone.
 
+### The optional AWS KMS backend
+
+`KmsKey` lives in [backends/aws.py](src/httpsign/backends/aws.py),
+installed via `httpsign[aws]`. It implements both the Signer and Verifier
+protocols. The protocols express the capabilities consumed by the core,
+not a requirement to have one concrete class per protocol.
+
+Unlike the local provider, KMS uses the same configured key identifier,
+algorithm and client for both operations. Splitting those into two
+classes would duplicate configuration, key metadata validation and caches
+without enforcing any security boundary. The client's AWS permissions
+determine whether it can sign, verify, or both. Applications may still
+create distinct instances with different clients for least-privilege
+signing and verifying. The local cryptography backend retains separate
+classes because its asymmetric signing and verification keys are
+different types of key material.
+
+The AWS backend does not require cryptography. It uses boto3 for KMS
+operations, the pure-Python `pyasn1` package for ECDSA DER conversion, and
+`mldsa-mu` for ML-DSA public-key decoding and external mu generation. These
+dependencies are only installed through the AWS extra.
+
+DER decoding uses an explicit sequence of integers and requires exactly two
+positive integers within the fixed-width representation, no trailing bytes,
+and a canonical DER round trip. The provider does not implement an ASN.1
+parser or pull in a compiled cryptographic library just for this conversion.
+
+A configured provider receives the KMS key identifier separately from the
+HTTP signature key ID. The latter is an application-level identity, not a
+requirement to expose the AWS ARN in protocol metadata. The application can
+supply a boto3 KMS client; otherwise the provider uses the normal boto3
+client configuration.
+
+A KMS signing-algorithm name is not always sufficient to identify the HTTP
+algorithm: ECDSA_SHA_256 also accepts a secp256k1 key, and all three ML-DSA
+parameter sets use ML_DSA_SHAKE_256. Each instance therefore checks its
+configured key's spec and usage using DescribeKey. It uses the resolved ARN
+thereafter, so a later alias retarget cannot silently change the key or
+invalidate that check. This requires an additional permission and network
+call at construction; reuse the configured backend rather than creating
+it for every request.
+
+RSA and ECDSA use the appropriate hash of the signature base and KMS
+MessageType DIGEST. This avoids both double-hashing and the raw-message size
+limit. ECDSA uses pyasn1 to convert between DER and the RFC wire
+encoding. HMAC uses GenerateMac and VerifyMac directly over the signature
+base. Ed25519 uses the pure algorithm and RAW; neither HMAC nor pure Ed25519
+can hash a large message first and still be the same protocol algorithm,
+so KMS's 4,096-byte raw limit is explicit. An empty or oversized signature base
+raises SignatureInputError rather than an ordinary signature mismatch.
+
+ML-DSA always uses EXTERNAL_MU, regardless of the length of the signature
+base. This keeps the complete message local to the application and sends
+only the 64-byte message representative to KMS. The message representative
+uses the hash of the raw public key, the pure-mode domain separator and
+empty context, and the complete signature base, as specified by FIPS 204.
+The public key is retrieved lazily and cached per configured backend as
+DER-encoded SubjectPublicKeyInfo, with its raw ML-DSA form decoded and
+cached separately. The private key remains in KMS.
+The resulting signature is still pure ML-DSA and is interoperable with the
+local backend. This is not HashML-DSA.
+
+`KmsKey` exposes `get_public_key()` for applications that wish
+to export an asymmetric public key, for example to verify independently
+using a CryptoVerifier. The accessor returns bytes in the original KMS
+DER format rather than a cryptography-specific object, preserving the
+optional-dependency boundary. It uses the same resolved ARN and cached
+public key as ML-DSA input preparation. HMAC keys have no public key and
+are explicitly rejected by the accessor. Calling it never switches the
+KMS verifier to local verification; the choice of provider remains with
+the application.
+
+Only a KMS response confirming verification success is accepted. KMS's
+specific invalid-signature or invalid-MAC exceptions map to False; unrelated
+AWS failures retain their original exceptions. Malformed signature lengths
+are rejected before making a cryptographic request to KMS.
+
 ## 7. The application owns key resolution
 
 We considered a KeyResolver callback because the key ID is inside
@@ -977,7 +1054,8 @@ the reason for rejection:
 | --- | --- |
 | SignatureFormatError | Missing or malformed signature fields, invalid metadata types, invalid components, or values that cannot be reconstructed. |
 | PolicyViolationError | Insufficient coverage, missing required metadata, invalid validity window, or disagreement with trusted configuration. |
-| InvalidSignatureError | The cryptographic provider completed verification and rejected the signature. |
+| InvalidSignatureError | The cryptographic provider rejected the signature. |
+| VerificationInputError | The supplied signature input violates a constraint of the configured verifier. |
 | ContentDigestError | A covered digest is malformed, cannot satisfy the digest requirements, or mismatches the body. |
 | ReplayDetectedError | The nonce was already claimed. |
 
@@ -994,6 +1072,15 @@ while being able to distinguish an outage from an unauthenticated request.
 Internal shared helpers retain useful underlying errors and the verification
 flow translates known message failures at the appropriate boundary; avoid
 wrapping every exception indiscriminately.
+
+Signing and verification backends signal input-dependent constraints
+using SignatureInputError, a ValueError subclass. The public sign() API
+propagates this unchanged; verify() translates it into VerificationInputError
+because a received request that cannot be processed must be rejected through
+the common verification error contract. The same distinction applies to any
+provider, not just KMS's raw signature-base size limit. Invalid configuration
+and operational errors retain their original exception types. Do not return
+False for an input constraint or catch arbitrary ValueError exceptions.
 
 Extraction of unverified parameters is a separate operation and can fail
 with parsing errors before verification has even begun. It does not produce a

@@ -21,5 +21,8 @@ class Signer(Protocol):
         The provider is responsible for algorithm-specific input preparation
         (including hashing or external mu calculation where appropriate)
         and the signature encoding required by that algorithm.
+        Raise SignatureInputError if the supplied input violates a backend
+        constraint; configuration and operational failures raise their
+        original exceptions.
         """
         ...

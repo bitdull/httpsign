@@ -6,7 +6,9 @@ from httpsign.exceptions import (
     PolicyViolationError,
     ReplayDetectedError,
     SignatureFormatError,
+    SignatureInputError,
     VerificationError,
+    VerificationInputError,
 )
 from httpsign.message import HTTPRequest
 from httpsign.unverified import get_unverified_parameters
@@ -24,6 +26,7 @@ class TestVerificationError:
             SignatureFormatError,
             PolicyViolationError,
             InvalidSignatureError,
+            VerificationInputError,
             ContentDigestError,
             ReplayDetectedError,
         ),
@@ -31,6 +34,10 @@ class TestVerificationError:
     def test_specific_errors_inherit_verification_error(self, error_type):
         with pytest.raises(VerificationError):
             raise error_type("Rejected request")
+
+    def test_signature_input_error_is_not_a_verification_error(self):
+        assert issubclass(SignatureInputError, ValueError)
+        assert not issubclass(SignatureInputError, VerificationError)
 
     def test_unverified_parameter_extraction_retains_its_error_type(self):
         with pytest.raises(ValueError, match="Missing Signature-Input") as error:

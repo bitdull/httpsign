@@ -31,7 +31,7 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Check types
-        run: uv run --extra crypto mypy
+        run: uv run --extra crypto --extra aws mypy
 
   build:
     runs-on: ubuntu-latest
@@ -92,7 +92,7 @@ jobs:
           name: distributions
           path: dist/
 
-      - name: Test the built wheel without crypto support
+      - name: Test the built wheel without optional backends
         run: |
           WHEEL="$(ls dist/*.whl)"
           uv run --isolated --no-project \
@@ -105,6 +105,22 @@ jobs:
           WHEEL="$(ls dist/*.whl)"
           uv run --isolated --no-project \
             --with "httpsign[crypto] @ file://$PWD/$WHEEL" \
+            --with "pytest>=9.0" \
+            python -m pytest tests -v
+
+      - name: Test the built wheel with AWS KMS support only
+        run: |
+          WHEEL="$(ls dist/*.whl)"
+          uv run --isolated --no-project \
+            --with "httpsign[aws] @ file://$PWD/$WHEEL" \
+            --with "pytest>=9.0" \
+            python -c 'import importlib.util; assert importlib.util.find_spec("cryptography") is None; import httpsign.backends.aws; import pytest; raise SystemExit(pytest.main(["tests", "-v"]))'
+
+      - name: Test interoperability with both backends
+        run: |
+          WHEEL="$(ls dist/*.whl)"
+          uv run --isolated --no-project \
+            --with "httpsign[aws,crypto] @ file://$PWD/$WHEEL" \
             --with "pytest>=9.0" \
             python -m pytest tests -v
 

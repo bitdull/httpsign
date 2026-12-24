@@ -24,10 +24,12 @@ class TestPublicAPI:
             "ReplayDetectedError",
             "SignatureAlgorithm",
             "SignatureFormatError",
+            "SignatureInputError",
             "SignatureParameters",
             "Signer",
             "SigningPolicy",
             "VerificationError",
+            "VerificationInputError",
             "VerificationPolicy",
             "Verifier",
             "get_unverified_parameters",
@@ -39,6 +41,6 @@ class TestPublicAPI:
         for name in expected:
             assert hasattr(httpsign, name)
 
-    def test_import_does_not_load_optional_crypto_dependency(self):
-        code = "import sys, httpsign; sys.exit('cryptography' in sys.modules)"
+    def test_import_does_not_load_optional_backend_dependencies(self):
+        code = "import sys, httpsign; sys.exit(any(name in sys.modules for name in ('cryptography', 'boto3', 'botocore', 'mldsa_mu')))"
         subprocess.run([sys.executable, "-c", code], check=True)

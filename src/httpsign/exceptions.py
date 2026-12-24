@@ -1,3 +1,7 @@
+class SignatureInputError(ValueError):
+    """The signing or verification backend cannot accept the supplied input."""
+
+
 class VerificationError(ValueError):
     """The received request failed signature verification or policy checks."""
 
@@ -12,6 +16,10 @@ class PolicyViolationError(VerificationError):
 
 class InvalidSignatureError(VerificationError):
     """The cryptographic signature does not match the signature base."""
+
+
+class VerificationInputError(VerificationError):
+    """The signature input cannot be processed by the configured verifier."""
 
 
 class ContentDigestError(VerificationError):
