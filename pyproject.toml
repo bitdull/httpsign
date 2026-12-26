@@ -27,6 +27,13 @@ dev = [
     "ruff>=0.17.8",
 ]
 
+docs = [
+    "sphinx>=9.2,<10",
+    "myst-parser>=4,<6",
+    "furo>=2025.7.19",
+    "requests>=2.32",
+]
+
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
@@ -38,6 +45,7 @@ strict = true
 
 [tool.ruff]
 line-length = 120
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = [
@@ -58,3 +66,4 @@ extend-immutable-calls = ["httpsign.component.Component"]
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
+

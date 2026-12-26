@@ -2,9 +2,9 @@
 
 This document is the design rationale and contributor-facing source of truth for
 httpsign. It records the decisions behind the library, the trade-offs we have
-accepted, and the principles that should guide further work. The README is
-primarily for users of the library; it can summarise these decisions, but the
-reasoning belongs here.
+accepted, and the principles that should guide further work. The README
+introduces the implementation and development workflow; the documentation
+website is primarily for users of the library. The reasoning belongs here.
 
 This is a living document. When a decision changes, update this document
 alongside the implementation and its tests. Do not preserve a decision simply

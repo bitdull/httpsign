@@ -12,3 +12,6 @@ wheels/
 /uv.lock
 /local
 /CLAUDE.md
+
+# Generated documentation
+/docs/_build/
