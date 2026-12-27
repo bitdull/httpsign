@@ -7,6 +7,12 @@ with Requests as usual.
 The following example shows signing and verification without running an HTTP
 server. You can use httpsign with any HTTP client or web framework.
 
+```{admonition} See it working
+The [Docker-based HTTP Message Signatures example](https://github.com/nsmithuk/http-message-signatures-example)
+runs a Flask server and a Python client in separate containers, demonstrating
+ML-DSA-65 signing, verification, replay protection and tampering detection.
+```
+
 ## Install httpsign
 
 Install httpsign with its optional local cryptography backend:

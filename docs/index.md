@@ -12,6 +12,10 @@ not yet suitable for production use.
 ```
 
 Start with [Installation](installation.md) and the [Quickstart](quickstart.md).
+
+Want to see httpsign in action? Try the
+[runnable Docker example](https://github.com/nsmithuk/http-message-signatures-example).
+
 Then choose an [HTTP client](clients/index.md) to sign requests or a
 [web framework](frameworks/index.md) to verify them. The security guides explain
 policy, content integrity and replay protection; the API reference is generated
