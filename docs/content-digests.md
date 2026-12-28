@@ -30,14 +30,14 @@ unsigned digest is not proof of integrity.
 Suppose an application supplies a SHA3-256 digest of the body `b"hello"`, using
 `sha3-256` as the dictionary key. The library does not support this algorithm:
 
-```http
+```text
 Content-Digest: sha3-256=:Mzi+aU9QxfM4gUmGzfBoZFOoiLhPQk15KvS5ICOY85I=:
 ```
 
 Using the default signing policy, the existing SHA3-256 digest is preserved
 and a SHA-512 digest is calculated and added:
 
-```http
+```text
 Content-Digest: sha3-256=:Mzi+aU9QxfM4gUmGzfBoZFOoiLhPQk15KvS5ICOY85I=:, sha-512=:m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==:
 ```
 
