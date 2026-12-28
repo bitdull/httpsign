@@ -25,6 +25,31 @@ only those permitted members are validated. A covered Content-Digest must
 provide at least one algorithm accepted by the verification policy. An
 unsigned digest is not proof of integrity.
 
+## Unsupported digest algorithms
+
+Suppose an application supplies a SHA3-256 digest of the body `b"hello"`, using
+`sha3-256` as the dictionary key. The library does not support this algorithm:
+
+```http
+Content-Digest: sha3-256=:Mzi+aU9QxfM4gUmGzfBoZFOoiLhPQk15KvS5ICOY85I=:
+```
+
+Using the default signing policy, the existing SHA3-256 digest is preserved
+and a SHA-512 digest is calculated and added:
+
+```http
+Content-Digest: sha3-256=:Mzi+aU9QxfM4gUmGzfBoZFOoiLhPQk15KvS5ICOY85I=:, sha-512=:m3HSJL1i83hdltRq0+o9czGb+8KJDKra4t/3JRlnPKcjI8PZm6XBHXx6zG4UuMXaDEZjR1wuXDre9G9zvN7AQw==:
+```
+
+When the signature covers the entire `Content-Digest` field, both digest
+values are authenticated by the signature. However, the library has not
+checked whether the SHA3-256 value matches the body.
+
+During verification, the SHA-512 digest is validated against the received
+body. The unsupported SHA3-256 digest is not used as evidence of body
+integrity. If the signature covers only an unsupported digest, verification
+fails because no covered, permitted digest algorithm is present.
+
 ## Multiple digests
 
 ```python
