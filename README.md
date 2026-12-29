@@ -6,10 +6,11 @@ HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) for
 [PyPI](https://pypi.org/project/httpsign/) ·
 [Design rationale](https://github.com/bitdull/httpsign/blob/main/WHY.md)
 
-httpsign signs and verifies HTTP requests independently of the HTTP client,
-web framework and cryptographic provider. It requires Python 3.13 or later.
+httpsign signs HTTP requests and responses, and verifies HTTP requests,
+independently of the HTTP client, web framework and cryptographic provider.
+It requires Python 3.13 or later. Response verification is not yet implemented.
 
-**Alpha release:** The library is under active development. Its API may change
+**Alpha release (`0.1.0a2`):** The library is under active development. Its API may change
 and it is not yet suitable for production use.
 
 The documentation covers installation, usage, security policies, supported
@@ -51,7 +52,7 @@ alongside the implementation and tests when a design decision changes.
 | `message.py`, `component.py` | Message models and covered component identifiers. |
 | `signing.py`, `verification.py` | Public signing and verification workflows. |
 | `policy_sign.py`, `policy_verify.py` | Independent, versioned default policies. |
-| `request_context.py`, `request_components.py` | Request parsing and component availability. |
+| `message_context.py`, `message_components.py` | Message parsing and component availability. |
 | `signature_base.py`, `signature_fields.py`, `structured_fields.py` | Signature construction, header parsing and canonicalisation. |
 | `content_digest.py`, `hashing.py` | Content digests and bounded-memory body hashing. |
 | `signer.py`, `verifier.py`, `backends/` | Cryptographic protocols and optional providers. |
@@ -70,10 +71,10 @@ and Python environments.
 Run the tests, including both optional cryptographic backends:
 
 ```sh
-uv run --extra crypto --extra aws pytest
+uv run --extra crypto --extra aws pytest -m "not integration"
 ```
 
-AWS tests use botocore stubs and do not require AWS credentials. CI runs lint,
+AWS unit tests use botocore stubs and do not require AWS credentials. CI runs lint,
 format and type checks and tests the built wheel without optional backends,
 with each extra independently, and with both extras for interoperability.
 
@@ -90,6 +91,31 @@ Use `uv run ruff format .` when applying formatting changes.
 Changes to the protocol implementation should include tests against the
 relevant RFC examples and appropriate rejection cases, not just round trips
 between our own signing and verification implementations.
+
+### Functional AWS KMS tests
+
+The functional tests use [Local KMS](https://github.com/nsmithuk/local-kms)
+with its seeded keys. They cover every supported KMS signature algorithm,
+including all supported RSA key sizes, and check interoperability with both
+the KMS RAW APIs and the local crypto backend.
+
+Start the same pinned image used in CI (requires Docker):
+
+```sh
+docker run --rm -p 127.0.0.1:8080:8080 -e KMS_SEED_PATH=/seed.yaml nsmithuk/local-kms:4.0.0-rc.3
+```
+
+In another terminal:
+
+```sh
+REQUIRE_KMS=true uv run --extra aws --extra crypto pytest -m integration -v
+```
+
+Set `LOCAL_KMS_ENDPOINT` to override `http://localhost:8080`. The tests use
+dummy credentials and the seeded aliases in the image, not real AWS keys.
+Without `REQUIRE_KMS=true`, tests requiring the service are skipped if it is
+unreachable. CI runs the functional tests from the built wheel with and
+without the crypto extra, and requires them to pass before publishing.
 
 ## Documentation development
 

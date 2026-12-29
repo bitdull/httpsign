@@ -4,14 +4,14 @@ from unittest.mock import Mock, patch
 import pytest
 from http_sf import ser as http_sf_ser
 
-from httpsign import verify
+from httpsign import VerificationResult, verify
 from httpsign.component import Component
-from httpsign.constants import DEFAULT_SIGNATURE_LABEL
 from httpsign.exceptions import SignatureFormatError
 from httpsign.message import HeaderField, HTTPRequest, HTTPResponse
+from httpsign.message_context import HTTPRequestContext
 from httpsign.policy_verify import VerificationPolicy
 from httpsign.replay_cache import ReplayCache
-from httpsign.request_context import HTTPRequestContext
+from httpsign.signature_base import _build_signature_base
 from httpsign.verifier import Verifier
 
 
@@ -37,38 +37,39 @@ class TestVerifyRequestInput:
         self.cache = Mock(spec=ReplayCache)
         self.cache.claim.return_value = True
 
-    def test_unspecified_policy_and_default_label_forwarded(self):
-        with patch("httpsign.verification._verify_request", autospec=True, return_value=None) as request:
-            verify(self.message, self.verifier, replay_cache=self.cache)
-            context = request.call_args.args[0]
+    def test_verify_uses_context_for_original_request(self):
+        with patch("httpsign.verification._build_signature_base", wraps=_build_signature_base) as builder:
+            assert isinstance(verify(self.message, self.verifier, replay_cache=self.cache), VerificationResult)
+            context = builder.call_args.args[0]
             assert isinstance(context, HTTPRequestContext)
             assert context.message is self.message
-            request.assert_called_once_with(
-                context,
-                self.verifier,
-                replay_cache=self.cache,
-                policy=None,
-                label=DEFAULT_SIGNATURE_LABEL,
-            )
+            builder.assert_called_once()
 
     @pytest.mark.parametrize("label", ("custom", None))
-    def test_custom_policy_and_label_forwarded(self, label):
+    def test_custom_policy_and_label_used(self, label):
         policy = VerificationPolicy(
             required_components=(Component("@method"),),
             require_nonce=False,
         )
-        with patch("httpsign.verification._verify_request", autospec=True, return_value=None) as request:
-            verify(self.message, self.verifier, replay_cache=None, policy=policy, label=label)
-            context = request.call_args.args[0]
-            assert isinstance(context, HTTPRequestContext)
-            assert context.message is self.message
-            request.assert_called_once_with(
-                context,
-                self.verifier,
-                replay_cache=None,
-                policy=policy,
-                label=label,
-            )
+        message = HTTPRequest(
+            "GET",
+            "https://example.com/",
+            (
+                HeaderField(
+                    "Signature-Input",
+                    'custom=("@method");created=1000;expires=1020;keyid="key-a"',
+                ),
+                HeaderField("Signature", "custom=:YWJj:"),
+            ),
+        )
+        assert isinstance(
+            verify(message, self.verifier, replay_cache=None, policy=policy, label=label),
+            VerificationResult,
+        )
+        self.verifier.verify.assert_called_once_with(
+            b'"@method": GET\n"@signature-params": ("@method");created=1000;expires=1020;keyid="key-a"',
+            b"abc",
+        )
 
     @pytest.mark.parametrize("label", ("", "SIG1", "1sig", "a b", 123))
     def test_invalid_label_rejected(self, label):
@@ -114,7 +115,7 @@ class TestVerifyRequestInput:
             "default_request",
             wraps=VerificationPolicy.default_request,
         ) as default_request:
-            assert verify(self.message, self.verifier, replay_cache=self.cache) is None
+            assert isinstance(verify(self.message, self.verifier, replay_cache=self.cache), VerificationResult)
             default_request.assert_called_once_with()
 
     def test_custom_policy_does_not_select_default(self):
@@ -123,11 +124,11 @@ class TestVerifyRequestInput:
             require_nonce=False,
         )
         with patch.object(VerificationPolicy, "default_request") as default_request:
-            assert verify(self.message, self.verifier, replay_cache=None, policy=policy) is None
+            assert isinstance(verify(self.message, self.verifier, replay_cache=None, policy=policy), VerificationResult)
             default_request.assert_not_called()
 
     def test_verified_request_claims_nonce(self):
-        assert verify(self.message, self.verifier, replay_cache=self.cache) is None
+        assert isinstance(verify(self.message, self.verifier, replay_cache=self.cache), VerificationResult)
         self.cache.claim.assert_called_once_with("key-a", "nonce-a", expires_at=1024)
 
     @pytest.mark.parametrize(

@@ -133,23 +133,26 @@ HTTP-layer transformation is acceptable only if it preserves the signature
 base according to the canonicalisation rules.
 
 Verification has no need to modify the message or produce a replacement. Its
-successful result is None; rejection is represented by an exception. The reason
-for that choice is discussed in Section 10.
+successful result is a VerificationResult; rejection is represented by an
+exception. The reason for that choice is discussed in Section 10.
 
-### Keep request signing and verification as the initial scope
+### Support request and response signing through the same API
 
-Requests are the initial use case. Responses introduce additional questions,
-including how to cover components of the originating request, how to handle
-response status, and what request context is available on either side. The
-public entry points accept the request/response distinction so that future
-support can have a natural place, but response signing and verification
-currently raise NotImplementedError.
+Requests were the initial use case. Response signing now uses the same
+`sign()` entry point and stages, with independent request and response
+contexts and message-appropriate policy defaults. Response verification
+still raises NotImplementedError.
 
-The presence of HTTPResponse, `@status`, req and a response signing policy in the
-model does not imply that response signing is implemented. They describe
-concepts that the standard and the model can represent. A component which is
-not valid in the current request context must not be silently treated as a
-different component.
+A response has a status code rather than a method and URI. RFC 9421 permits
+response signatures to reference the originating request with the `req`
+parameter. The request is supplied explicitly in HTTPResponse; the signer
+must not try to infer its contents or reconstruct it from the response.
+Component resolution selects the correct context while preserving the
+original component identifier and its parameters in the signature base.
+The same field name may refer to different values in the two contexts.
+A request-derived component in a response without `req` is invalid.
+A policy using `req` requires a request to be supplied, even for an optional
+component: otherwise the signer cannot determine its availability.
 
 Trailers are also deliberately deferred. A signature in the header must be
 available before the message is sent, whereas the value of a trailer may only
@@ -181,6 +184,9 @@ The identifier validates its name, the names and types of its parameters,
 their applicability to the component, and incompatible combinations. For
 example, a query-parameter component requires a name, and binary wrapping
 cannot be combined with Structured Field or dictionary-member processing.
+Boolean component flags must be `True` when present; an explicit `False`
+is rejected, rather than ambiguously enabling the flag or rewriting a
+received identifier.
 
 Local configuration accepts ordinary HTTP field-name casing and normalises it
 to lowercase; received signature component identifiers must already be
@@ -231,6 +237,17 @@ obsolete line folding and combine matching field values in their received
 order. Reject disallowed control characters. For binary-wrapped fields, encode
 the individual values before joining them. For Structured Fields and selected
 dictionary members, use the applicable structured serialisation.
+Obsolete folds include whitespace on both sides of the CRLF and are replaced
+with one space before trimming the field edges. Match at the CRLF to avoid
+quadratic work on long whitespace runs.
+
+Joining ordinary field values can produce the same signature-base value for
+one line containing commas and several separate field lines. RFC 9421
+requires this combination; the signature base is not a substitute for
+application-level field validation. Applications must reject invalid
+repetitions of single-value fields and can require binary-wrapped components
+when field boundaries matter. Both policies must cover the `bs` identifier,
+and the HTTP integration must preserve the original lines.
 
 Use the actual target URI supplied by the caller. It must be an absolute HTTP(S)
 URI without user information or a fragment, and invalid URI syntax and ports
@@ -248,7 +265,12 @@ are rejected. For the derived URI components:
   same UTF-8 form-decoding and re-encoding helper. Invalid UTF-8 is rejected
   rather than replaced, which would otherwise allow distinct encoded inputs
   to produce the same signed value. This restriction applies to the parsed
-  query parameters, not to the raw @query component.
+  query parameters, not to the raw @query component. Component construction
+  also rejects non-canonical query parameter names and invalid Structured
+  Field dictionary keys. Otherwise a misconfigured conditional or optional
+  component could silently be treated as absent and weaken signature coverage.
+  Identifiers are validated, not rewritten, because the same component model
+  is used to interpret received signatures.
 
 We considered using `@target-uri` as the default way to bind a signature to a
 destination. The advantage is that it is a single component; the disadvantage
@@ -265,17 +287,20 @@ URI normalisation which could change the meaning of a path, query or signed
 value.
 
 The request model does not retain the original HTTP request line. Consequently,
-`@request-target` is supported for origin-form requests only, and CONNECT is
-rejected for that component. The full range of HTTP request-target forms should
-be supported only with sufficient information to reconstruct them correctly.
+`@request-target` is supported for origin-form requests only. CONNECT and
+OPTIONS with an empty URI path are rejected for that component because the
+model cannot reliably reconstruct their original request targets. Explicit
+origin-form OPTIONS paths are supported. The full range of HTTP request-target
+forms should be supported only with sufficient information to reconstruct them
+correctly.
 
 ### Use shared signature-base and parsing logic
 
 Both signing and verification use the same signature-base constructor
 ([signature_base.py](src/httpsign/signature_base.py)) and component availability
-logic ([request_components.py](src/httpsign/request_components.py)). The
-constructor receives the ordered components, parameters and an
-`HTTPRequestContext` and produces the complete ASCII signature base, including the final
+logic ([message_components.py](src/httpsign/message_components.py)). The
+constructor receives the ordered components, parameters and a
+message context and produces the complete ASCII signature base, including the final
 `@signature-params` line.
 
 This eliminates an important class of divergence: a signing implementation
@@ -287,26 +312,24 @@ Shared parsing of signature metadata lives in
 unverified public API. Unverified extraction and full verification are two
 consumers of the same parsing rules.
 
-### A lazy view of an immutable HTTP request
+### A lazy view of an immutable HTTP message
 
 Repeatedly scanning headers or parsing the same Structured Field dictionary or
 query string for each covered component can make verification quadratic in
 the size of an incoming request. This work happens before cryptographic
 verification, so an unauthenticated request can trigger it.
 
-[HTTPRequestContext](src/httpsign/request_context.py) takes an immutable
-`HTTPRequest` and provides efficient access to its data. It is a lazily
-computed view, not a component resolution engine. Each of `sign()` and
-`verify()` constructs a context immediately after establishing that the
-message is a supported HTTP request, and passes it into the request-specific
-operation. The context indexes headers by lowercase name, preserving field
-order, and caches the parsed URL, normalised field values, referenced
-dictionaries, declared Content-Digest values and decoded/re-encoded query
-parameters. Nothing is parsed merely because a context is constructed.
+[HTTPMessageContext](src/httpsign/message_context.py) provides the common
+lazy data access for immutable HTTPRequest and HTTPResponse models.
+HTTPRequestContext adds the parsed URL and query parameters; HTTPResponseContext
+adds the status code and a separate, lazy context for the originating request.
+Each context indexes its own headers and caches normalised values, referenced
+dictionaries and declared Content-Digest values. Nothing is parsed merely
+because a context is constructed.
 
 The context has no knowledge of components, signing or verification policies,
 or cryptographic verification. Component availability remains in
-`request_components.py` and RFC signature-base serialisation remains in
+`message_components.py` and RFC signature-base serialisation remains in
 `signature_base.py`. Both obtain data through the same context. Empty query
 values remain distinct from absent parameters; rejecting a repeated selected
 query parameter belongs to component resolution, not the view itself.
@@ -318,8 +341,8 @@ remain with signing and verification. Signing copies the returned dictionary
 before adding any calculated digests, leaving the original view unchanged.
 
 Signing may generate or consolidate Content-Digest fields. The signer uses
-`dataclasses.replace()` to create a new request with those headers, and
-constructs a new context for it. The original request and its context are not
+`dataclasses.replace()` to create a new outgoing message with those headers, and
+constructs a new context for it. The original message and its context are not
 modified, so no cache invalidation or header overrides are necessary.
 
 Whole-field strict serialisation shares the dictionary parse for the
@@ -389,7 +412,7 @@ requires a creation time, and required nonce replay protection needs a bounded
 validity window. An inappropriate local policy is a configuration error, not evidence
 that a remote signature has failed verification.
 
-### Version the default request policies
+### Version the default policies
 
 The default policy is part of the API's security and interoperability
 contract. Changing the list of covered components or requiring another
@@ -402,7 +425,8 @@ unversioned `default_request()` methods select the current recommended policy
 version. As documented by the project, those aliases will move to a new policy
 version only in a major library release. Clients which need a stable
 agreement independently of the library release can pin the versioned
-factories.
+factories. The response signing policy follows the same convention with
+`default_response()` and `default_response_v1()`.
 
 A versioned policy is not a separate wire protocol. The policy controls what
 we sign and accept; the wire representation remains RFC 9421. Nor does
@@ -441,6 +465,21 @@ for valid HTTP requests. Correct HTTP framing remains the job of the transport.
 A deployment should extend coverage to any other fields which alter the meaning
 or security properties of its requests. There is no general-purpose library
 which can know every such field or every business action.
+
+### Default response signing policy (v1)
+
+The default response signing policy covers the status code and Content-Digest,
+and covers Content-Type and Content-Encoding when present. It uses the same
+metadata, lifetime and digest-generation defaults as request signing. A
+standalone response can be signed without any request context. The policy
+does not claim to bind that response to a particular request. That requires
+application-specific `req` coverage, including a unique request identifier
+where distinct otherwise identical requests must be distinguished.
+
+When responding to a signed request, RFC 9421 Section 2.4 recommends covering
+the request's signed components, rather than treating its signature fields
+as a substitute for the components they protect. Signing a response does not
+verify the original request.
 
 ## 5. Content integrity is a separate concern
 
@@ -485,6 +524,15 @@ digests match the body. Signing only specific members requires component
 identifiers with the key parameter. Do not describe whole-field signing as
 validating every algorithm in the dictionary.
 
+When a response signature covers a related request Content-Digest, the
+signer covers the declared digest without revalidating the request body.
+The application may already have verified the request and may no longer
+have its body available. The signer does not generate missing values, merge
+the original request's fields, or authenticate the original request's
+signature. The reference must describe the message that actually triggered
+the response, not a newly prepared message. Verifying the original request
+and its body remains the application's responsibility.
+
 ### Verification must check covered digest values
 
 Verification checks covered content digests after successful cryptographic
@@ -501,9 +549,11 @@ match the received content. A good digest is not a reason to overlook another
 covered, permitted digest which is wrong. An unsigned supported digest cannot
 satisfy a requirement for an authenticated digest.
 
-A custom policy that explicitly requires a keyed digest must permit the
-algorithm of that key. An impossible combination is a configuration error.
-Unknown or disallowed algorithms are not used as evidence of content integrity.
+A custom policy that explicitly requires a keyed digest, including a
+required-if-present component, must permit the algorithm of that key. An
+impossible combination is rejected at construction, before doing any
+cryptographic verification. Unknown or disallowed algorithms are not used
+as evidence of content integrity.
 
 If a custom signature does not cover Content-Digest, the verification flow
 does not validate the digest or read the body simply because an unsigned
@@ -569,7 +619,8 @@ provider need not install the local cryptography backend.
 
 The backend uses the private key for asymmetric signing, the public key for
 asymmetric verification, or the shared secret for HMAC. It checks that the
-key and curve match the selected algorithm; empty HMAC secrets are rejected.
+key type, curve and ML-DSA variant match the selected algorithm at construction;
+empty HMAC secrets are also rejected at construction.
 Applications remain responsible for selecting suitable keys, including their
 strength, storage, lifecycle and permitted use.
 
@@ -982,15 +1033,16 @@ cache backend before there is a concrete requirement for one.
 
 ## 9. The signing and verification process is deliberately staged
 
-The top-level `sign()` and `verify()` functions establish general API constraints
-and dispatch into request-specific implementations. Request-specific
-requirements live with the request flow, rather than being scattered between
-the public methods and dispatch helpers.
+The top-level `sign()` and `verify()` functions establish general API constraints.
+Signing selects the outgoing message context and policy, then follows a shared
+workflow. Verification currently supports requests only and performs its
+workflow directly in `verify()`. Component availability and signature-base
+construction are shared.
 
 [Signing](src/httpsign/signing.py) follows the following dependency order:
 
 1. Validate the message type, signature label and absence of an existing
-   signature, choose the policy, and validate the request target and context.
+   signature, choose the policy, and validate the request target or response status and context.
 2. Validate existing supported digest values and generate missing configured
    values. Prepare the final Content-Digest header fields.
 3. Decide which required and optional components are available for signing.
@@ -1039,12 +1091,23 @@ authentication.
 
 ## 10. Error handling is part of the security boundary
 
-The high-level `verify()` API returns None on success and raises an exception
-on failure. A boolean is useful at the cryptographic provider boundary, where
+The high-level `verify()` API returns a VerificationResult on success and raises
+an exception on failure. A boolean is useful at the cryptographic provider boundary, where
 the question is narrowly whether the signature matches. At the HTTP
 verification boundary the outcome also includes coverage, metadata, content and
 replay validation. A falsey result would combine very different failure modes
 and could more easily be accidentally ignored.
+
+The result contains the selected label, authenticated SignatureParameters and a
+mapping of the covered components in signature order. The Mapping interface
+expresses read-only access without enforcing it at runtime. Component values
+come directly from signature-base construction, avoiding a second interpretation
+of the message. This allows applications to distinguish covered components from
+uncovered ones without repeating parsing or canonicalisation. An uncovered
+component may still be present in the message; policy requirements determine
+whether that is acceptable. Sensitive component values are excluded from the
+result's representation, but may be exposed by copying or serialisation. The
+result is only returned after all verification and replay checks succeed.
 
 There is a single VerificationError base class, itself a ValueError, so
 applications can fail a request uniformly. More specific subclasses distinguish
@@ -1124,9 +1187,10 @@ ECDSA cannot generally be tested by expecting a newly generated signature to
 equal a published signature. Verify the published signature instead.
 
 The metadata-only RSA-PSS example demonstrates a cryptographically valid
-signature which our request policy rejects. The response ECDSA example is
-tested directly at the backend boundary without implying that HTTP response
-verification is implemented. The proxy and HTTP message-transformation
+signature which our request policy rejects. The response ECDSA example in Appendix B.2.4 and both related-request examples
+in Section 2.4 test the signing path against the published signature bases.
+The Appendix B.2.4 signature is verified directly at the backend boundary;
+HTTP response verification is not yet implemented. The proxy and HTTP message-transformation
 examples demonstrate that allowed transformations can preserve a signature
 and that transformations of covered values must invalidate it.
 
@@ -1171,7 +1235,7 @@ The initial development release reserves the package identity while the
 design is still evolving. That does not mean the current implementation is
 production-ready. Changes in defaults, wire behaviour and public API need to be
 reviewed for compatibility, not assumed to be harmless just because the
-library is currently pre-alpha.
+library is currently in alpha.
 
 ## 12. Guidance for future work
 
@@ -1181,9 +1245,9 @@ in anticipation of every possible use case.
 
 In particular:
 
-- Add response support by designing the correct request/response context and
-  component resolution, not by passing responses through the request-specific
-  path. Use the RFC response examples as interoperability tests.
+- Extend verification to support responses through the shared message contexts
+  and component resolution. Apply verification policy and digest coverage to
+  the correct message, using the RFC response examples as interoperability tests.
 - Add trailer and non-seekable-stream support only with a clear transport
   lifecycle and resource contract. Do not weaken the existing static-message
   guarantees to support it.

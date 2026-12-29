@@ -15,8 +15,8 @@ from httpsign import (
     sign,
     verify,
 )
-from httpsign.request_components import _request_component_available
-from httpsign.request_context import _parse_query_parameters
+from httpsign.message_components import _component_available
+from httpsign.message_context import _parse_query_parameters
 from httpsign.structured_fields import _parse_dictionary
 
 
@@ -52,8 +52,8 @@ def test_dictionary_and_query_parsed_once_per_operation(count):
     signer, verifier = backends()
 
     with (
-        patch("httpsign.request_context._parse_dictionary", wraps=_parse_dictionary) as dictionary,
-        patch("httpsign.request_context._parse_query_parameters", wraps=_parse_query_parameters) as query_parser,
+        patch("httpsign.message_context._parse_dictionary", wraps=_parse_dictionary) as dictionary,
+        patch("httpsign.message_context._parse_query_parameters", wraps=_parse_query_parameters) as query_parser,
     ):
         signed_headers = sign(message, signer, policy=signing_policy)
         dictionary.assert_called_once()
@@ -78,7 +78,7 @@ def test_keyed_and_strict_dictionary_coverage_share_parsed_members():
         "GET", "https://example.com/", (HeaderField("Repr-Digest", "sha-256=:YWJj:, sha-512=:eHl6:"),)
     )
     signer, _ = backends()
-    with patch("httpsign.request_context._parse_dictionary", wraps=_parse_dictionary) as dictionary:
+    with patch("httpsign.message_context._parse_dictionary", wraps=_parse_dictionary) as dictionary:
         sign(message, signer, policy=SigningPolicy(required_components=components))
     dictionary.assert_called_once()
     assert b'"repr-digest";key="sha-256": :YWJj:\n' in signer.sign.call_args.args[0]
@@ -133,7 +133,7 @@ def test_default_component_limit_rejects_before_resolution(count):
     received = HTTPRequest(message.method, message.url, headers)
     policy = VerificationPolicy(required_components=(Component("@method"),), require_nonce=False)
 
-    with patch("httpsign.verification._request_component_available", wraps=_request_component_available) as available:
+    with patch("httpsign.verification._component_available", wraps=_component_available) as available:
         if count > policy.max_components:
             with pytest.raises(PolicyViolationError, match="Signature covers more than 64 components"):
                 verify(received, verifier, replay_cache=None, policy=policy)
@@ -155,8 +155,8 @@ def test_uncovered_fields_and_raw_query_are_not_parsed():
     signer, verifier = backends()
     components = (Component("@method"), Component("@query"))
     with (
-        patch("httpsign.request_context._parse_dictionary") as dictionary,
-        patch("httpsign.request_context._parse_query_parameters") as query_parser,
+        patch("httpsign.message_context._parse_dictionary") as dictionary,
+        patch("httpsign.message_context._parse_query_parameters") as query_parser,
     ):
         headers = sign(
             message, signer, policy=SigningPolicy(required_components=components, lifetime=20, require_nonce=False)

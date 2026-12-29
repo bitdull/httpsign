@@ -28,33 +28,87 @@ actual order.
 | `@authority` | Lowercase host, with non-default port if present. |
 | `@path` | URI path, or `/` for an empty path. |
 | `@query` | Raw query prefixed with `?`, including when empty. |
-| `@query-param` | A selected decoded query parameter, using the required `name` parameter. |
+| `@query-param` | A selected query parameter, identified by its canonically encoded `name`. |
 | `@target-uri` | Absolute target URI; ordinary requests get `/` for an empty path, otherwise spelling is preserved. |
 | `@request-target` | HTTP/1.1 origin-form path and query only. |
 
 `@query-param` requires valid UTF-8 form encoding and rejects repeated
-occurrences of the selected name. Use `@query` to bind the raw query without
-decoding it. `@target-uri` preserves the supplied URI for OPTIONS and CONNECT
-when the path is empty. CONNECT authority-form, proxy absolute-form and
-asterisk-form targets are outside the supported `@request-target` scope.
-`@status` is a response component, not a supported request component.
+occurrences of the selected name. Supply the `name` in the canonical
+percent-encoded form defined by RFC 9421 Section 2.2.8, for example
+`user%20id` rather than `user id` or `user+id`, and `a%7Eb` rather than `a~b`.
+Percent escapes use uppercase hexadecimal digits. Non-canonical names are
+rejected when constructing a `Component`. Use `@query` to bind the raw
+query without decoding it. `@target-uri` preserves the supplied URI for
+OPTIONS and CONNECT when the path is empty. CONNECT authority-form, proxy
+absolute-form and asterisk-form targets are outside the supported
+`@request-target` scope. The library rejects `@request-target` for CONNECT
+and for OPTIONS when the supplied URI has no path; an explicit origin-form
+OPTIONS path such as `/` is supported.
+
+## Derived response component
+
+`@status` identifies the three-digit HTTP response status code, without the
+reason phrase. It cannot be used with `req`.
+
+Request-derived components can be covered by a response signature only
+with the `req` parameter.
 
 ## Field component parameters
 
 | Parameter | Meaning |
 | --- | --- |
 | `sf` | Strict Structured Field serialisation. |
-| `key` | Select a dictionary member by name. |
+| `key` | Select a dictionary member by its valid Structured Field key. |
 | `bs` | Wrap normalised individual field values as byte sequences. |
 | `tr` | HTTP trailer field (not supported). |
-| `req` | Related request component in a response signature (not supported). |
-| `name` | Required for `@query-param`. |
+| `req` | Select a component from the originating request when signing a response. |
+| `name` | Canonically encoded query parameter name required for `@query-param`. |
 
 The boolean parameters are passed as boolean values in the parameter tuples.
 Use `True` to include a flag; omit the parameter when not needed.
+Explicit `False` flags (including received `;sf=?0` and similar parameters)
+are rejected rather than treated as enabled or silently removed.
 The `bs` parameter cannot be combined with `sf` or `key`.
+Dictionary keys must begin with a lowercase ASCII letter or `*`, followed by
+zero or more lowercase ASCII letters, digits, `_`, `-`, `.`, or `*`.
+Invalid keys such as `Admin` are rejected rather than normalised.
 
-Ordinary repeated fields are resolved in order; use structured field
-parameters only for fields with the appropriate representation. The library
-does not attempt to infer application-specific equivalence between distinct
-paths, query encodings or arbitrary header values.
+Ordinary repeated fields are combined in order using a comma and space.
+This is required by RFC 9421 but can give a single field containing commas
+and multiple field lines the same signature-base value. Applications must
+reject invalid repeated single-value fields and validate the values they
+consume, independently of signature verification (RFC 9421, Section 7.5.6).
+
+When an application needs to preserve individual field boundaries, require a
+binary-wrapped component, for example:
+
+```python
+authorization = Component("authorization", (("bs", True),))
+```
+
+Configure the same `bs` component in the signing and verification policies.
+It protects the boundaries of the normalised field values, but cannot recover
+boundaries already lost by the HTTP framework or an intermediary. It also
+does not make invalid field repetitions valid.
+
+Use structured field parameters only for fields with the appropriate
+representation. The library does not attempt to infer application-specific
+equivalence between distinct paths, query encodings or arbitrary header values.
+
+
+## Related request components
+
+For response signing, set `HTTPResponse.request` to the original
+`HTTPRequest`. For example:
+
+```python
+method = Component("@method", (("req", True),))
+request_digest = Component("content-digest", (("req", True), ("key", "sha-512")))
+response_digest = Component("content-digest")
+```
+
+The two digest components refer to separate messages, even though their
+field names are the same. Other component parameters work as usual with
+`req`. Missing required request components cause signing to fail, and a
+policy containing any `req` component requires an originating request.
+The original request is not modified.

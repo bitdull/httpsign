@@ -20,7 +20,7 @@ from .signature_fields import SignatureParameters
 from .signer import Signer
 from .signing import sign
 from .unverified import get_unverified_parameters
-from .verification import verify
+from .verification import VerificationResult, verify
 from .verifier import Verifier
 
 __all__ = [
@@ -48,6 +48,7 @@ __all__ = [
     "VerificationError",
     "VerificationInputError",
     "VerificationPolicy",
+    "VerificationResult",
     "Verifier",
     "get_unverified_parameters",
     "sign",

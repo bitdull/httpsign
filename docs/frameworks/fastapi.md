@@ -45,12 +45,17 @@ def create_app(verifier: Verifier, public_origin: str) -> FastAPI:
         except UnicodeDecodeError:
             raise HTTPException(status_code=400) from None
 
+        raw_headers = request.scope["headers"]
+        for name in (b"authorization", b"content-type", b"host", b"content-length"):
+            if sum(field.lower() == name for field, _ in raw_headers) > 1:
+                raise HTTPException(status_code=400)
+
         message = HTTPRequest(
             method=request.method,
             url=public_origin + target,
             headers=tuple(
                 HeaderField(name.decode("ascii"), value.decode("latin-1"))
-                for name, value in request.scope["headers"]
+                for name, value in raw_headers
             ),
             body=await request.body(),
         )
@@ -75,6 +80,10 @@ as described in the [deployment assumptions](index.md).
 - ASGI's `raw_path` is optional. Verify that your server provides it; do not
   substitute a decoded path when the original spelling is unavailable.
 - The raw scope header sequence preserves field repetitions and ordering.
+  The example rejects repeats of single-value fields before verification.
+  Extend the check for other single-value fields used by your application;
+  do not reject legitimate repetitions of list or dictionary fields. Validate
+  the syntax and semantics of the fields independently of the signature.
 - A synchronous verifier (particularly one using AWS KMS) may block the event
   loop. The example calls it in a worker thread. Ensure the verifier and replay
   cache can safely be used concurrently.

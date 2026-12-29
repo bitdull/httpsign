@@ -13,7 +13,7 @@ pytest.importorskip("cryptography")
 
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
-from httpsign import verify
+from httpsign import VerificationResult, verify
 from httpsign.backends.crypto import CryptoVerifier
 from httpsign.component import Component
 from httpsign.exceptions import ContentDigestError, InvalidSignatureError, PolicyViolationError
@@ -163,15 +163,15 @@ class TestRFC9421Verify:
             tag="header-example",
         )
         request = _with_signature(TEST_REQUEST, "sig-b22", params, signature)
-        assert (
+        assert isinstance(
             verify(
                 request,
                 self.rsa,
                 policy=policy,
                 label="sig-b22",
                 replay_cache=None,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
     def test_b23_full_coverage(self):
@@ -204,15 +204,15 @@ class TestRFC9421Verify:
             )
         )
         request = _with_signature(TEST_REQUEST, "sig-b23", params, signature)
-        assert (
+        assert isinstance(
             verify(
                 request,
                 self.rsa,
                 policy=policy,
                 label="sig-b23",
                 replay_cache=None,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
         # Same signed fields and body length, but the received content changed.
@@ -251,15 +251,15 @@ class TestRFC9421Verify:
             Component("content-type"),
         )
         request = _with_signature(TEST_REQUEST, "sig-b25", params, signature)
-        assert (
+        assert isinstance(
             verify(
                 request,
                 self.hmac,
                 policy=policy,
                 label="sig-b25",
                 replay_cache=None,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
     def test_b26_ed25519_request(self):
@@ -282,15 +282,15 @@ class TestRFC9421Verify:
             )
         )
         request = _with_signature(TEST_REQUEST, "sig-b26", params, signature)
-        assert (
+        assert isinstance(
             verify(
                 request,
                 self.ed25519,
                 policy=policy,
                 label="sig-b26",
                 replay_cache=None,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
     def test_b3_tls_terminating_proxy(self):
@@ -332,15 +332,15 @@ class TestRFC9421Verify:
             )
         )
         signed_request = _with_signature(request, "ttrp", params, signature)
-        assert (
+        assert isinstance(
             verify(
                 signed_request,
                 self.ecdsa,
                 policy=policy,
                 label="ttrp",
                 replay_cache=None,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
     def test_b4_message_transformations(self, subtests):
@@ -414,15 +414,15 @@ class TestRFC9421Verify:
             with subtests.test(transformation=description):
                 signed_request = _with_signature(request, "transform", params, signature)
                 if valid:
-                    assert (
+                    assert isinstance(
                         verify(
                             signed_request,
                             self.ed25519,
                             policy=policy,
                             label="transform",
                             replay_cache=None,
-                        )
-                        is None
+                        ),
+                        VerificationResult,
                     )
                 else:
                     with pytest.raises(InvalidSignatureError):

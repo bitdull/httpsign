@@ -38,6 +38,9 @@ Keep the message stable until signing or verification and transport are complete
 ## Bodies
 
 Use bytes, a seekable binary stream or `None` for empty content.
+Encode text before signing or verification; the library does not assume an
+encoding for strings. Content digest calculation raises `TypeError` for
+unsupported body types.
 For a stream, content digest calculation reads the complete stream from the
 beginning and restores its previous position. It does not automatically
 rewind the stream for sending. Ensure that the complete hashed content is sent.
@@ -46,8 +49,13 @@ See [Content digests](content-digests.md).
 ## Response model
 
 `HTTPResponse` includes `status_code`, ordered headers, an optional body
-and an optional originating request. The model is available, but signing or
-verifying responses currently raises `NotImplementedError`.
+and an optional originating request. Supply a valid three-digit HTTP status
+code (100–599) and the actual response content. The response is immutable
+in the same way as a request. Supply the original request when the signing
+policy covers components with the `req` parameter.
+
+Responses can be signed using `sign()`; verifying responses currently raises
+`NotImplementedError`. See [Signing HTTP messages](signing.md).
 
 ## Logging
 

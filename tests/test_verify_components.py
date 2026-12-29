@@ -2,12 +2,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from httpsign import sign, verify
+from httpsign import VerificationResult, sign, verify
 from httpsign.component import Component
 from httpsign.exceptions import PolicyViolationError, SignatureFormatError
 from httpsign.message import HeaderField, HTTPRequest
+from httpsign.message_components import _component_available
 from httpsign.policy_verify import VerificationPolicy
-from httpsign.request_components import _request_component_available
 
 
 class TestVerifyComponent:
@@ -44,7 +44,7 @@ class TestVerifyComponent:
         verifier = Mock()
         verifier.verify.return_value = True
         if error is None:
-            assert verify(message, verifier, replay_cache=None, policy=policy) is None
+            assert isinstance(verify(message, verifier, replay_cache=None, policy=policy), VerificationResult)
         else:
             with pytest.raises(error_type, match=error):
                 verify(message, verifier, replay_cache=None, policy=policy)
@@ -184,15 +184,33 @@ class TestVerifyComponent:
             error="Repeated query parameter",
         )
 
-    def test_conditional_query_parameter_must_be_covered(self):
-        conditional = (Component("@query-param", (("name", "x"),)),)
+    @pytest.mark.parametrize(
+        "name, query_name",
+        (
+            ("x", "x"),
+            ("user%20id", "user+id"),
+            ("user%20id", "user%20id"),
+            ("fa%C3%A7ade", "fa%c3%a7ade"),
+            ("a%7Eb", "a~b"),
+            ("A%2FB", "A%2fB"),
+            ("", ""),
+        ),
+    )
+    def test_conditional_query_parameter_must_be_covered(self, name, query_name):
+        conditional = (Component("@query-param", (("name", name),)),)
         self.check_components('"@method"', conditional=conditional)
+        url = f"https://example.com/?{query_name}="
         self.check_components(
             '"@method"',
-            url="https://example.com/?x=",
+            url=url,
             conditional=conditional,
             error="Component present but not covered",
             error_type=PolicyViolationError,
+        )
+        self.check_components(
+            f'"@method" "@query-param";name="{name}"',
+            url=url,
+            conditional=conditional,
         )
 
     def test_missing_method_rejected(self):
@@ -209,6 +227,21 @@ class TestVerifyComponent:
             error="CONNECT request-target is not supported",
         )
 
+    def test_options_request_target_without_path_not_supported(self):
+        self.check_components(
+            '"@method" "@request-target"',
+            method="OPTIONS",
+            url="https://example.com",
+            error="OPTIONS request-target without a path is not supported",
+        )
+
+    def test_options_origin_form_request_target_supported(self):
+        self.check_components(
+            '"@method" "@request-target"',
+            method="OPTIONS",
+            url="https://example.com/",
+        )
+
     def test_case_must_not_be_normalised_in_received_identifiers(self):
         self.check_components(
             '"@method" "Content-Type"',
@@ -223,11 +256,19 @@ class TestVerifyComponent:
             ('"@signature-params"', "Unknown derived component"),
             ('"@status"', "Invalid request component"),
             ('"@method";req', "Invalid request component"),
-            ('"@method";req=?0', "Invalid request component"),
+            ('"@method";req=?0', "req must be True when present"),
             ('"x-test";tr', "Trailer components are not supported"),
-            ('"x-test";tr=?0', "Trailer components are not supported"),
+            ('"x-test";tr=?0', "tr must be True when present"),
+            ('"x-test";sf=?0', "sf must be True when present"),
+            ('"x-test";bs=?0', "bs must be True when present"),
             ('"invalid field"', "Invalid HTTP field name"),
             ('"@query-param"', "requires name"),
+            ('"@query-param";name="user id"', "Invalid @query-param name"),
+            ('"@query-param";name="a~b"', "Invalid @query-param name"),
+            ('"@query-param";name="A%2fB"', "Invalid @query-param name"),
+            ('"@query-param";name="%FF"', "Invalid @query-param name"),
+            ('"x-test";key="Admin"', "Invalid Structured Field dictionary key"),
+            ('"x-test";key="1item"', "Invalid Structured Field dictionary key"),
             ('"x-test";unsupported', "Unknown parameter"),
             ('"x-test";sf=42', "sf must be a boolean"),
             ('"x-test";key=token', "key must be a string"),
@@ -257,8 +298,8 @@ class TestVerifyComponent:
 
     def test_parse_preserves_component_and_parameter_order(self):
         with patch(
-            "httpsign.verification._request_component_available",
-            wraps=_request_component_available,
+            "httpsign.verification._component_available",
+            wraps=_component_available,
         ) as available:
             self.check_components(
                 '"x-dict";sf;key="a" "@path" "@method"',
@@ -283,4 +324,4 @@ class TestVerifyComponent:
         verifier.verify.return_value = True
         cache = Mock()
         cache.claim.return_value = True
-        assert verify(signed, verifier, replay_cache=cache) is None
+        assert isinstance(verify(signed, verifier, replay_cache=cache), VerificationResult)

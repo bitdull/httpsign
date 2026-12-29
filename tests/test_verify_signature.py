@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 from http_sf import ser as http_sf_ser
 
-from httpsign import verify
+from httpsign import VerificationResult, verify
 from httpsign.component import Component
 from httpsign.exceptions import InvalidSignatureError, SignatureInputError, VerificationError, VerificationInputError
 from httpsign.message import HeaderField, HTTPRequest
@@ -60,7 +60,10 @@ class TestVerifySignature:
         )
 
     def test_valid_signature_passes_cryptographic_verification(self):
-        assert verify(self.request(), self.verifier, policy=self.policy, replay_cache=self.cache) is None
+        assert isinstance(
+            verify(self.request(), self.verifier, policy=self.policy, replay_cache=self.cache),
+            VerificationResult,
+        )
 
         self.verifier.verify.assert_called_once_with(self.signature_base, self.signature)
         self.cache.claim.assert_called_once_with("key-a", "nonce-a", expires_at=1024)
@@ -74,7 +77,8 @@ class TestVerifySignature:
                 HeaderField("Signature", http_sf_ser({"sig1": b"unrelated", "other": self.signature})),
             ),
         )
-        assert verify(message, self.verifier, policy=self.policy, replay_cache=self.cache, label="other") is None
+        result = verify(message, self.verifier, policy=self.policy, replay_cache=self.cache, label="other")
+        assert result.label == "other"
 
         self.verifier.verify.assert_called_once_with(self.signature_base, self.signature)
         self.cache.claim.assert_called_once_with("key-a", "nonce-a", expires_at=1024)

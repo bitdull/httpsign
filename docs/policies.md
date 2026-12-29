@@ -30,6 +30,19 @@ These defaults cover the target and content and bind relevant authentication
 and content metadata when present, but may not cover every security-sensitive
 header for your application.
 
+## Default response signing policy (v1)
+
+`SigningPolicy.default_response()` selects `default_response_v1()`. This
+policy shares the request signing defaults for creation time, expiration,
+nonce, key ID, algorithm and content digest generation, but covers
+`@status` and `content-digest` instead of the request target. It includes
+`content-type` and `content-encoding` when present.
+
+The default does not bind a response to its originating request. To do so,
+extend the policy with required `req` components appropriate to the
+application, as shown in [Signing HTTP responses](signing.md).
+Response verification policies are not yet implemented.
+
 ## Custom policies
 
 Use `dataclasses.replace()` to derive compatible policies while retaining
@@ -84,7 +97,9 @@ not required. `tag` requires a matching tag if configured.
 integer in seconds or `None`, and when set requires `require_created=True`.
 `max_components` bounds covered-component work; set HTTP message size limits
 separately. `content_digest_algorithms` controls which covered algorithms
-are accepted, not which signature algorithm to use.
+are accepted, not which signature algorithm to use. A required or
+required-if-present keyed Content-Digest component must name a permitted
+algorithm; incompatible settings are rejected when the policy is constructed.
 
 Avoid disabling freshness, target or content checks merely for convenience.
 If a nonce is checked, there must be a finite acceptance deadline. Coordinate

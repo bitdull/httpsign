@@ -17,7 +17,7 @@ def prepare(message, *required, optional=(), algorithms=()):
     )
     signer = Mock(algorithm="ed25519", key_id="test-key")
     signer.sign.return_value = b"test signature"
-    sign(message, signer, policy=policy)
+    return sign(message, signer, policy=policy)
 
 
 class TestComponentPresence:
@@ -72,6 +72,23 @@ class TestComponentPresence:
         prepare(HTTPRequest("GET", url, ()), Component("@query-param", (("name", "a%20b"),)))
         with pytest.raises(ValueError, match="Missing required component"):
             prepare(HTTPRequest("GET", url, ()), Component("@query-param", (("name", "absent"),)))
+
+    @pytest.mark.parametrize(
+        "name, query_name",
+        (
+            ("user%20id", "user+id"),
+            ("user%20id", "user%20id"),
+            ("fa%C3%A7ade", "fa%c3%a7ade"),
+            ("a%7Eb", "a~b"),
+            ("A%2FB", "A%2fB"),
+            ("", ""),
+        ),
+    )
+    def test_optional_query_parameter_uses_canonical_name(self, name, query_name):
+        message = HTTPRequest("GET", f"https://example.com/?{query_name}=1", ())
+        component = Component("@query-param", (("name", name),))
+        headers = prepare(message, Component("@method"), optional=(component,))
+        assert f'"@query-param";name="{name}"' in headers[-2].value
 
     def test_repeated_named_query_parameter_rejected(self):
         message = HTTPRequest("GET", "https://example.com/?x=1&x=2", ())

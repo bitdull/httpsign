@@ -81,7 +81,7 @@ replay_cache = InMemoryReplayCache()
 
 # Simulate the received message and verify its signature.
 received = replace(message, headers=signed_headers)
-verify(received, verifier, replay_cache=replay_cache)
+result = verify(received, verifier, replay_cache=replay_cache)
 print("Signature verified")
 ```
 
@@ -101,7 +101,7 @@ In a real application:
 - The receiver independently configures the trusted public key, constructs
   the `HTTPRequest` from the actual received request, and reuses its replay
   cache across requests. Use a shared cache for multiple processes or instances.
-- `verify()` returns `None` on success and raises `VerificationError` on
+- `verify()` returns a `VerificationResult` on success and raises `VerificationError` on
   verification failure. Only process the request after successful
   verification and application authorisation.
 

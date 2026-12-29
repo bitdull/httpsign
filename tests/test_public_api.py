@@ -31,6 +31,7 @@ class TestPublicAPI:
             "VerificationError",
             "VerificationInputError",
             "VerificationPolicy",
+            "VerificationResult",
             "Verifier",
             "get_unverified_parameters",
             "sign",

@@ -1,8 +1,10 @@
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from time import time
 from typing import cast
 
 from .component import Component, ComponentParameter
-from .constants import DEFAULT_SIGNATURE_LABEL, LABEL_PATTERN
+from .constants import DEFAULT_SIGNATURE_LABEL, STRUCTURED_FIELD_KEY_PATTERN
 from .content_digest import (
     _ContentDigestFormatError,
     _ContentDigestMismatchError,
@@ -19,13 +21,22 @@ from .exceptions import (
     VerificationInputError,
 )
 from .message import HTTPRequest, HTTPResponse
+from .message_components import _component_available
+from .message_context import HTTPRequestContext
 from .policy_verify import VerificationPolicy
 from .replay_cache import ReplayCache, ReplayCacheExpiredError
-from .request_components import _request_component_available
-from .request_context import HTTPRequestContext
-from .signature_base import _build_request_signature_base
-from .signature_fields import _parse_signature_fields, _parse_signature_parameters
+from .signature_base import _build_signature_base
+from .signature_fields import SignatureParameters, _parse_signature_fields, _parse_signature_parameters
 from .verifier import Verifier
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    """Verified signature metadata and canonicalised values of covered components."""
+
+    label: str
+    parameters: SignatureParameters
+    components: Mapping[Component, str] = field(repr=False)
 
 
 def verify(
@@ -35,16 +46,16 @@ def verify(
     replay_cache: ReplayCache | None,
     policy: VerificationPolicy | None = None,
     label: str | None = DEFAULT_SIGNATURE_LABEL,
-) -> None:
+) -> VerificationResult:
     """Verify a message using a trusted verifier and verification policy.
 
-    Return None on success and raise VerificationError for a rejected request.
+    Return a VerificationResult on success and raise VerificationError for a rejected request.
     Configuration and operational backend failures raise their original exceptions.
     A nonce is claimed when present and a replay cache is supplied. The
     default policy requires both a nonce and a replay cache.
     """
     # Validate signature label.
-    if label is not None and (not isinstance(label, str) or not LABEL_PATTERN.fullmatch(label)):
+    if label is not None and (not isinstance(label, str) or not STRUCTURED_FIELD_KEY_PATTERN.fullmatch(label)):
         raise ValueError(f"Invalid signature label: {label!r}. Labels must be valid Structured Field dictionary keys.")
 
     if not isinstance(message, (HTTPRequest, HTTPResponse)):
@@ -58,23 +69,6 @@ def verify(
     if policy is not None and not isinstance(policy, VerificationPolicy):
         raise TypeError("Invalid verification policy")
 
-    return _verify_request(
-        context,
-        verifier,
-        replay_cache=replay_cache,
-        policy=policy,
-        label=label,
-    )
-
-
-def _verify_request(
-    context: HTTPRequestContext,
-    verifier: Verifier,
-    *,
-    replay_cache: ReplayCache | None,
-    policy: VerificationPolicy | None = None,
-    label: str | None,
-) -> None:
     if policy is None:
         policy = VerificationPolicy.default_request()
 
@@ -124,7 +118,7 @@ def _verify_request(
 
         for component in policy.required_if_present:
             if (
-                _request_component_available(
+                _component_available(
                     component,
                     context=context,
                 )
@@ -133,7 +127,7 @@ def _verify_request(
                 raise PolicyViolationError(f"Component present but not covered by signature: {component}")
 
         for component in components:
-            if not _request_component_available(
+            if not _component_available(
                 component,
                 context=context,
             ):
@@ -198,7 +192,7 @@ def _verify_request(
     # -------- Reconstruct the signature base --------
 
     try:
-        signature_base, _ = _build_request_signature_base(
+        signature_base, _, component_values = _build_signature_base(
             context,
             components=components,
             signature_parameters=parameters,
@@ -237,19 +231,6 @@ def _verify_request(
                 component.dictionary_key for component in digest_components if component.dictionary_key is not None
             }
 
-        # An explicitly required dictionary member must itself be validatable.
-        for component in policy.required_components + policy.required_if_present:
-            if (
-                component.name == "content-digest"
-                and component in covered_components
-                and component.dictionary_key is not None
-                and component.dictionary_key not in policy.content_digest_algorithms
-            ):
-                raise ValueError(
-                    f"Required Content-Digest algorithm not permitted by verification policy: "
-                    f"{component.dictionary_key}"
-                )
-
         algorithms = [algorithm for algorithm in policy.content_digest_algorithms if algorithm in covered_algorithms]
         if not algorithms:
             raise ContentDigestError("No covered Content-Digest algorithms permitted by verification policy")
@@ -279,7 +260,7 @@ def _verify_request(
         if not claimed:
             raise ReplayDetectedError("Replay detected: signature nonce has already been claimed")
 
-    return None
+    return VerificationResult(label=label, parameters=metadata, components=component_values)
 
 
 def _validate_request_component(component: Component) -> None:

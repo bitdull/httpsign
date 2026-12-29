@@ -45,8 +45,9 @@ out of the source repository.
 
 ## Failure behaviour
 
-Backend verification returns `False` for an invalid signature and raises
-for incompatible keys or operational failures. The top-level `verify()`
+The backend constructors reject incompatible key types, curves, ML-DSA
+variants and empty HMAC secrets. Backend verification returns `False` for an
+invalid signature and raises for operational failures. The top-level `verify()`
 converts invalid signature results to `InvalidSignatureError` and performs
 the remaining HTTP-level checks. Do not call the backend directly as a
 substitute for `httpsign.verify()`.

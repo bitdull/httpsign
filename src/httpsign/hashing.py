@@ -15,6 +15,8 @@ def _calculate_digest(body: bytes | BinaryIO | None, algorithm: DigestAlgorithm)
         digest.update(body)
         return digest.digest()
 
+    if not all(callable(getattr(body, method, None)) for method in ("seekable", "seek", "tell", "read")):
+        raise TypeError("Content digest requires bytes or a seekable binary stream")
     if not body.seekable():
         raise ValueError("Content digest requires a seekable binary stream")
 

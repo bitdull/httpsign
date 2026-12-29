@@ -9,6 +9,12 @@
 ```
 
 ```{eval-rst}
+.. autoclass:: httpsign.VerificationResult
+   :members:
+   :undoc-members:
+```
+
+```{eval-rst}
 .. autofunction:: httpsign.get_unverified_parameters
 ```
 

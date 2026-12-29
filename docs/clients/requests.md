@@ -49,6 +49,11 @@ your configured signer.
 
 - `Session.prepare_request()` applies session headers, cookies and authentication
   before signing. Do not apply authentication again afterwards.
+- For form data, supply bytes before preparing the request, for example
+  `urlencode(fields).encode("ascii")` (from `urllib.parse`), with
+  `Content-Type: application/x-www-form-urlencoded`. Requests may otherwise
+  produce a string body. HTTPSign does not choose an encoding for text; sign
+  the exact bytes that will be sent.
 - Requests uses a case-insensitive header mapping; it cannot preserve repeated
   field lines in the outgoing request. Use a client that can represent them if
   your policy requires them.

@@ -101,6 +101,18 @@ class VerificationPolicy:
         ):
             raise ValueError("Content-Digest coverage requires at least one content digest algorithm")
 
+        # An explicitly required dictionary member must itself be validatable.
+        for component in (*self.required_components, *self.required_if_present):
+            if (
+                component.name == "content-digest"
+                and component.dictionary_key is not None
+                and component.dictionary_key not in self.content_digest_algorithms
+            ):
+                raise ValueError(
+                    f"Required Content-Digest algorithm not permitted by verification policy: "
+                    f"{component.dictionary_key}"
+                )
+
     # -- Default policies
 
     @classmethod

@@ -7,15 +7,57 @@ request. With the default policy it also requires a replay cache.
 from httpsign import VerificationError, verify
 
 try:
-    verify(request, verifier, replay_cache=replay_cache)
+    result = verify(request, verifier, replay_cache=replay_cache)
 except VerificationError:
     # Reject the request. Do not disclose verification details to the client.
     raise
 ```
 
-`verify()` returns `None` only when the selected signature, policy, applicable
-content digests and replay checks succeed. It does not return a boolean,
-identity or authorisation decision.
+`verify()` returns a frozen `VerificationResult` only when the selected signature,
+policy, applicable content digests and replay checks succeed. It does not return
+a boolean, identity or authorisation decision.
+
+## Inspect verified components
+
+The result contains the selected signature label, verified signature parameters
+and a mapping of covered `Component` objects to their canonicalised string
+values, in signature order. Values are exactly those used to reconstruct the
+signature base, not necessarily the original HTTP field values. Treat the
+mapping as read-only; this is not enforced at runtime.
+
+```python
+from httpsign import Component
+
+authorization = result.components.get(Component("authorization"))
+if authorization is not None:
+    # Authorization was covered by the verified signature.
+    pass
+```
+
+A lookup returning `None` means that component was **not covered by the selected
+signature**, not that the header or query parameter is absent from the request.
+It may be present but unsigned. Do not fall back to an unsigned value from the
+request when your application requires an authenticated value.
+
+Use `required_components` to require both presence and signature coverage, or
+`required_if_present` to require coverage whenever a component is present. An
+empty signed value is still present in the result. Components with parameters
+must be looked up using those parameters. The mapping also includes any
+additional components covered by the selected signature.
+
+Coverage does not imply that every original field line, application-level
+interpretation or content digest algorithm was independently validated. Only use
+these values with an appropriate verification policy. Component values may
+contain sensitive data and are omitted from the result's representation.
+
+Results returned by `verify()` can be shallow-copied, deep-copied or pickled.
+Only unpickle trusted data. They are not hashable because the component mapping is backed by a dictionary.
+`dataclasses.asdict()` also fails because its recursive conversion turns
+`Component` dictionary keys into unhashable dictionaries. For other
+serialisation formats, explicitly select and convert the fields you need.
+Copying or serialising the result can expose sensitive component values;
+omitting them from its representation does not redact them from serialised
+data.
 
 ## Resolve the trusted key
 

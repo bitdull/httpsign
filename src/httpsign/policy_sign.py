@@ -117,12 +117,18 @@ class SigningPolicy:
 
     @classmethod
     def default_response(cls) -> Self:
+        """Return the current default response signing policy."""
+        return cls.default_response_v1()
+
+    @classmethod
+    def default_response_v1(cls) -> Self:
+        """Return the version 1 default response signing policy."""
         return cls(
             required_components=(
                 Component("@status"),
                 Component("content-digest"),
             ),
-            optional_components=(Component("content-type"),),
+            optional_components=(Component("content-type"), Component("content-encoding")),
             lifetime=20,
             require_nonce=True,
             include_alg=True,

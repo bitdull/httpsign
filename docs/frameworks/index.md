@@ -41,6 +41,15 @@ covered fields. ASGI exposes raw headers and, when available, the raw path.
 If the required original information cannot be obtained, reject the request
 rather than guessing.
 
+Reject repeated single-value fields (such as Authorization and Content-Type)
+before accepting a request. Ordinary signed fields are combined with a comma
+and space, so different arrangements of field lines can produce the same
+signature even when the application interprets them differently. Validate
+field syntax and cardinality independently of signature verification. WSGI
+requires this check at the trusted ingress; the ASGI example checks the raw
+header lines directly. Where intentionally repeated fields must retain their
+boundaries, consider requiring the `bs` component parameter in both policies.
+
 Read the body before decoding, parsing or decompressing it. Configure body
 and header size limits at the server or ingress before buffering content.
 

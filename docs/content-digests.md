@@ -25,6 +25,12 @@ only those permitted members are validated. A covered Content-Digest must
 provide at least one algorithm accepted by the verification policy. An
 unsigned digest is not proof of integrity.
 
+For response signatures covering `content-digest;req`, the declared request
+digest is covered without revalidating the request body. Digest validation,
+generation and consolidation during signing apply only to the outgoing
+response, not the original request. Validating the original request body
+remains the application's responsibility.
+
 ## Unsupported digest algorithms
 
 Suppose an application supplies a SHA3-256 digest of the body `b"hello"`, using

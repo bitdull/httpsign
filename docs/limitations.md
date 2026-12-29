@@ -1,15 +1,16 @@
 # Scope and limitations
 
-HTTPSign is an alpha library focused on HTTP request signatures. It implements
+HTTPSign is an alpha library supporting HTTP request signing and verification
+and HTTP response signing. It implements
 the corresponding RFC 9421 functionality and selected additional algorithms;
 it is not an implementation of every possible HTTP signature use case.
 
-- HTTP response signing and verification are not implemented, even though a
-  response model exists.
+- HTTP response verification is not yet implemented.
 - Signing rejects any message already containing Signature or Signature-Input
   fields. Creating additional signatures on the same message is unsupported.
-- Components from HTTP trailers and related requests are not supported.
-  Signatures are produced before a request is transmitted.
+- Components from HTTP trailers are not supported. Signatures are produced
+  before the message is transmitted. Related request components in response
+  signatures require the original request context.
 - Bodies must be bytes, seekable binary streams or None. Non-seekable streams
   and streaming trailers are unsupported.
 - Query parameter selection requires valid UTF-8 form encoding and rejects

@@ -4,17 +4,62 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from httpsign import sign, verify
+from httpsign import SignatureParameters, VerificationResult, sign, verify
 from httpsign.algorithms import DigestAlgorithm
 from httpsign.component import Component
-from httpsign.exceptions import SignatureFormatError, VerificationError
+from httpsign.exceptions import InvalidSignatureError, SignatureFormatError, VerificationError
 from httpsign.message import HeaderField, HTTPRequest
 from httpsign.policy_sign import SigningPolicy
 from httpsign.policy_verify import VerificationPolicy
-from httpsign.signature_base import _build_request_signature_base
+from httpsign.signature_base import _build_signature_base
 
 
 class TestSignatureBase:
+    @pytest.mark.parametrize("parameters, split_verifies", (((), True), ((("bs", True),), False)))
+    def test_binary_wrapping_preserves_header_line_boundaries(self, parameters, split_verifies):
+        key = b"test key"
+        component = Component("authorization", parameters)
+        signing_policy = SigningPolicy(required_components=(component,), lifetime=20, require_nonce=False)
+        verification_policy = VerificationPolicy(required_components=(component,), require_nonce=False)
+        signer = Mock(algorithm="hmac-sha256", key_id="test-key")
+        signer.sign.side_effect = lambda base: hmac.digest(key, base, "sha256")
+        verifier = Mock(algorithm="hmac-sha256", key_id="test-key")
+        verifier.verify.side_effect = lambda base, sig: hmac.compare_digest(hmac.digest(key, base, "sha256"), sig)
+        original = HTTPRequest(
+            "GET",
+            "https://example.com/",
+            (HeaderField("Authorization", 'Digest username="u", realm="r"'),),
+        )
+
+        with (
+            patch("httpsign.signing.time.time", return_value=1000),
+            patch("httpsign.verification.time", return_value=1000),
+        ):
+            headers = sign(original, signer, policy=signing_policy)
+            signed = HTTPRequest(original.method, original.url, headers)
+            assert isinstance(
+                verify(signed, verifier, policy=verification_policy, replay_cache=None),
+                VerificationResult,
+            )
+
+            split = HTTPRequest(
+                original.method,
+                original.url,
+                (
+                    HeaderField("Authorization", 'Digest username="u"'),
+                    HeaderField("Authorization", 'realm="r"'),
+                    *headers[1:],
+                ),
+            )
+            if split_verifies:
+                assert isinstance(
+                    verify(split, verifier, policy=verification_policy, replay_cache=None),
+                    VerificationResult,
+                )
+            else:
+                with pytest.raises(InvalidSignatureError):
+                    verify(split, verifier, policy=verification_policy, replay_cache=None)
+
     @pytest.mark.parametrize("invalid_value", ("%FF", "%FE", "%C3"))
     def test_invalid_utf8_does_not_collide_with_encoded_replacement_character(self, invalid_value):
         key = b"test key"
@@ -29,14 +74,14 @@ class TestSignatureBase:
 
         headers = sign(message, signer, policy=signing_policy)
         assert b'"@query-param";name="q": %EF%BF%BD\n' in signer.sign.call_args.args[0]
-        assert (
+        assert isinstance(
             verify(
                 HTTPRequest(message.method, message.url, headers),
                 verifier,
                 replay_cache=None,
                 policy=verification_policy,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
         verifier.reset_mock()
@@ -49,7 +94,7 @@ class TestSignatureBase:
         results = []
 
         def build(*args, **kwargs):
-            result = _build_request_signature_base(*args, **kwargs)
+            result = _build_signature_base(*args, **kwargs)
             results.append(result)
             return result
 
@@ -59,15 +104,17 @@ class TestSignatureBase:
         cache.claim.return_value = True
         with (
             patch("httpsign.verification.time", return_value=now),
-            patch("httpsign.verification._build_request_signature_base", side_effect=build) as builder,
+            patch("httpsign.verification._build_signature_base", side_effect=build) as builder,
         ):
-            assert verify(message, verifier, policy=policy, replay_cache=cache, label=label) is None
+            result = verify(message, verifier, policy=policy, replay_cache=cache, label=label)
             builder.assert_called_once()
 
         verifier.verify.assert_called_once()
         assert verifier.verify.call_args.args[0] == results[0][0]
         cache.claim.assert_called_once()
-        return results[0]
+        base, params, values = results[0]
+        assert result.components == values
+        return base, params, result
 
     @patch("httpsign.signing.time.time", return_value=1000)
     def test_sign_and_verify_reconstruct_the_same_base(self, _time):
@@ -115,13 +162,26 @@ class TestSignatureBase:
 
         headers = sign(message, signer, policy=signing_policy, label="custom", nonce="nonce-a")
         signed_message = HTTPRequest(message.method, message.url, headers, message.body)
-        base, params = self.reconstruct(signed_message, policy=verification_policy, label="custom")
+        base, params, result = self.reconstruct(signed_message, policy=verification_policy, label="custom")
 
         assert base == signer.sign.call_args.args[0]
         assert headers[-2] == HeaderField("Signature-Input", f"custom={params}")
         assert b'"x-repeat": one, two\n' in base
         assert b'"x-binary";bs: :Y2Fm6Q==:\n' in base
         assert b'"x-dict";sf;key="a": 1\n' in base
+        assert result.label == "custom"
+        assert result.parameters == SignatureParameters(
+            created=1000, expires=1020, nonce="nonce-a", algorithm="ed25519", key_id="key-a", tag="app"
+        )
+        assert tuple(result.components) == (*components, Component("content-type"))
+        assert result.components[Component("x-repeat")] == "one, two"
+        assert result.components[Component("x-binary", (("bs", True),))] == ":Y2Fm6Q==:"
+        assert result.components[Component("x-dict", (("key", "a"), ("sf", True)))] == "1"
+        assert result.components[Component("@query-param", (("name", "x"),))] == "a%20b"
+        assert result.components[Component("content-type")] == "text/plain"
+        assert result.components[Component("content-digest", (("sf", True),))] == next(
+            header.value for header in headers if header.matches("Content-Digest")
+        )
 
     def test_reconstruction_preserves_sender_parameter_order_and_extensions(self):
         params = (
@@ -150,7 +210,15 @@ class TestSignatureBase:
             f'"x-dict";key="b";sf: 2\n"@query-param";name="x": a%20b\n"@method": GET\n"@signature-params": {params}'
         ).encode("ascii")
 
-        assert self.reconstruct(message, policy=policy) == (expected, params)
+        base, signature_params, result = self.reconstruct(message, policy=policy)
+        assert (base, signature_params) == (expected, params)
+        assert result.label == "sig1"
+        assert list(result.components.items()) == [
+            (Component("x-dict", (("key", "b"), ("sf", True))), "2"),
+            (Component("@query-param", (("name", "x"),)), "a%20b"),
+            (Component("@method"), "GET"),
+        ]
+        assert result.parameters.tag == "app"
 
     def test_invalid_signature_uses_received_digest_without_reading_body(self):
         class UnreadableBody(BytesIO):
@@ -234,8 +302,7 @@ class TestSignatureBase:
         cache = Mock()
         policy = VerificationPolicy(required_components=(Component("@method"),))
         with patch("httpsign.verification.time", return_value=1000):
-            with pytest.raises(VerificationError) as rejected:
+            with pytest.raises(SignatureFormatError, match="Unknown Structured Field type"):
                 verify(message, verifier, policy=policy, replay_cache=cache)
-        assert isinstance(rejected.value.__cause__, KeyError)
         assert verifier.mock_calls == []
         assert cache.mock_calls == []

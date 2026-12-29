@@ -8,7 +8,7 @@ pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mldsa, padding, rsa, utils
 
-from httpsign import sign, verify
+from httpsign import VerificationResult, sign, verify
 from httpsign.algorithms import SignatureAlgorithm
 from httpsign.backends.crypto import CryptoSigner, CryptoVerifier
 from httpsign.component import Component
@@ -88,7 +88,7 @@ class TestCryptoSigner:
 
         verifier = CryptoVerifier(key, algorithm="hmac-sha256", key_id="test-shared-secret")
         with patch("httpsign.verification.time", return_value=1618884473):
-            assert (
+            assert isinstance(
                 verify(
                     HTTPRequest(message.method, message.url, headers, message.body),
                     verifier,
@@ -99,8 +99,8 @@ class TestCryptoSigner:
                     ),
                     replay_cache=None,
                     label="sig-b25",
-                )
-                is None
+                ),
+                VerificationResult,
             )
 
     @patch("httpsign.signing.time.time", return_value=1618884473)
@@ -142,7 +142,7 @@ class TestCryptoSigner:
 
         verifier = CryptoVerifier(key.public_key(), algorithm="ed25519", key_id="test-key-ed25519")
         with patch("httpsign.verification.time", return_value=1618884473):
-            assert (
+            assert isinstance(
                 verify(
                     HTTPRequest(message.method, message.url, headers, message.body),
                     verifier,
@@ -153,8 +153,8 @@ class TestCryptoSigner:
                     ),
                     replay_cache=None,
                     label="sig-b26",
-                )
-                is None
+                ),
+                VerificationResult,
             )
 
     @pytest.mark.parametrize(
@@ -184,14 +184,12 @@ class TestCryptoSigner:
             ("ml-dsa-44", mldsa.MLDSA65PrivateKey.generate()),
         ):
             with subtests.test(algorithm=algorithm):
-                signer = CryptoSigner(incompatible_key, algorithm=algorithm, key_id="test")
                 with pytest.raises(ValueError, match="Signing key is incompatible"):
-                    signer.sign(b"signature base")
+                    CryptoSigner(incompatible_key, algorithm=algorithm, key_id="test")
 
     def test_empty_hmac_secret_rejected(self):
-        signer = CryptoSigner(b"", algorithm="hmac-sha256", key_id="test")
-        with pytest.raises(ValueError):
-            signer.sign(b"signature base")
+        with pytest.raises(ValueError, match="HMAC signing requires a non-empty secret"):
+            CryptoSigner(b"", algorithm="hmac-sha256", key_id="test")
 
     def test_unknown_algorithm_rejected(self):
         with pytest.raises(ValueError):
@@ -303,14 +301,12 @@ class TestCryptoVerifier:
             ("ml-dsa-44", mldsa.MLDSA65PrivateKey.generate().public_key()),
         ):
             with subtests.test(algorithm=algorithm):
-                verifier = CryptoVerifier(incompatible_key, algorithm=algorithm, key_id="test")
                 with pytest.raises(ValueError, match="Verification key is incompatible"):
-                    verifier.verify(b"signature base", b"signature")
+                    CryptoVerifier(incompatible_key, algorithm=algorithm, key_id="test")
 
     def test_empty_hmac_secret_rejected(self):
-        verifier = CryptoVerifier(b"", algorithm="hmac-sha256", key_id="test")
         with pytest.raises(ValueError, match="HMAC verification requires a non-empty secret"):
-            verifier.verify(b"signature base", b"signature")
+            CryptoVerifier(b"", algorithm="hmac-sha256", key_id="test")
 
     def test_unknown_algorithm_rejected(self):
         with pytest.raises(ValueError):
@@ -336,6 +332,6 @@ class TestCryptoVerifier:
 
         with pytest.raises(InvalidSignatureError):
             verify(tampered, verifier, replay_cache=cache)
-        assert verify(signed, verifier, replay_cache=cache) is None
+        assert isinstance(verify(signed, verifier, replay_cache=cache), VerificationResult)
         with pytest.raises(ReplayDetectedError):
             verify(signed, verifier, replay_cache=cache)

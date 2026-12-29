@@ -1,6 +1,6 @@
 [project]
 name = "httpsign"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "HTTP Message Signatures (RFC 9421) for Python."
 readme = "README.md"
 license = "MIT"
@@ -37,6 +37,10 @@ docs = [
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
+markers = [
+    "integration: needs Local KMS running; skipped if unreachable unless REQUIRE_KMS=true",
+    "crypto_interop: needs the crypto extra for local verification",
+]
 
 [tool.mypy]
 files = ["src"]

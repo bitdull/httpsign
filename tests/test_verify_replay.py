@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from http_sf import ser as http_sf_ser
 
-from httpsign import sign, verify
+from httpsign import VerificationResult, sign, verify
 from httpsign.component import Component
 from httpsign.exceptions import PolicyViolationError, ReplayDetectedError, VerificationError
 from httpsign.message import HeaderField, HTTPRequest
@@ -69,14 +69,14 @@ class TestVerifyReplay:
     def test_expiry_is_earliest_applicable_deadline_with_clock_skew(self, expires, max_age, skew, expected):
         self.cache.reset_mock()
         policy = self.policy(require_expires=expires is not None, max_age=max_age, clock_skew=skew)
-        assert (
+        assert isinstance(
             verify(
                 self.request(expires=expires),
                 self.verifier,
                 policy=policy,
                 replay_cache=self.cache,
-            )
-            is None
+            ),
+            VerificationResult,
         )
         self.cache.claim.assert_called_once_with("key-a", "nonce-a", expires_at=expected)
 
@@ -95,27 +95,27 @@ class TestVerifyReplay:
         self.cache.claim.assert_called_once_with("key-a", "nonce-a", expires_at=1024)
 
     def test_absent_optional_nonce_is_not_claimed(self):
-        assert (
+        assert isinstance(
             verify(
                 self.request(nonce=None),
                 self.verifier,
                 policy=self.policy(require_nonce=False),
                 replay_cache=self.cache,
-            )
-            is None
+            ),
+            VerificationResult,
         )
         self.cache.claim.assert_not_called()
 
     @pytest.mark.parametrize("nonce", ("nonce-a", None))
     def test_optional_nonce_without_cache_is_not_claimed(self, nonce):
-        assert (
+        assert isinstance(
             verify(
                 self.request(nonce=nonce),
                 self.verifier,
                 policy=self.policy(require_nonce=False),
                 replay_cache=None,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
     def test_unbounded_optional_nonce_cannot_be_claimed(self):
@@ -126,7 +126,7 @@ class TestVerifyReplay:
 
         self.cache.claim.assert_not_called()
         # The caller may explicitly disable replay protection instead.
-        assert verify(message, self.verifier, policy=policy, replay_cache=None) is None
+        assert isinstance(verify(message, self.verifier, policy=policy, replay_cache=None), VerificationResult)
 
     def test_signature_expiring_during_verification_is_rejected_before_claim(self):
         with patch("httpsign.verification.time", side_effect=[1000, 1025]):
@@ -204,21 +204,21 @@ class TestVerifyReplay:
     def test_in_memory_cache_rejects_repeat_for_same_key_across_labels(self):
         cache = InMemoryReplayCache()
         policy = self.policy()
-        assert verify(self.request(), self.verifier, policy=policy, replay_cache=cache) is None
+        assert isinstance(verify(self.request(), self.verifier, policy=policy, replay_cache=cache), VerificationResult)
 
         with pytest.raises(ReplayDetectedError, match="Replay detected"):
             verify(self.request(label="other"), self.verifier, policy=policy, replay_cache=cache, label="other")
 
         other_verifier = Mock(spec=Verifier, key_id="key-b", algorithm="ed25519")
         other_verifier.verify.return_value = True
-        assert (
+        assert isinstance(
             verify(
                 self.request(keyid="key-b"),
                 other_verifier,
                 policy=policy,
                 replay_cache=cache,
-            )
-            is None
+            ),
+            VerificationResult,
         )
 
     def test_cache_capacity_exhaustion_fails_verification(self):

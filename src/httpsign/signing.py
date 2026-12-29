@@ -8,15 +8,21 @@ from http_sf.types import ParamsType as HttpSfParamsType
 
 from .algorithms import DigestAlgorithm
 from .component import Component
-from .constants import DEFAULT_SIGNATURE_LABEL, LABEL_PATTERN
+from .constants import DEFAULT_SIGNATURE_LABEL, STRUCTURED_FIELD_KEY_PATTERN
 from .content_digest import _validate_content_digest
 from .hashing import _calculate_digest
 from .message import HeaderField, HeaderFields, HTTPRequest, HTTPResponse
+from .message_components import _component_available
+from .message_context import HTTPRequestContext, HTTPResponseContext, MessageContext
 from .policy_sign import SigningPolicy
-from .request_components import _request_component_available
-from .request_context import HTTPRequestContext
-from .signature_base import _build_request_signature_base
+from .signature_base import _build_signature_base
 from .signer import Signer
+
+
+def _create_message_context(message: HTTPRequest | HTTPResponse) -> MessageContext:
+    if isinstance(message, HTTPRequest):
+        return HTTPRequestContext(message)
+    return HTTPResponseContext(message)
 
 
 def sign(
@@ -30,17 +36,16 @@ def sign(
     """Return all signed headers without modifying the supplied message."""
 
     # Validate signature label.
-    if not isinstance(label, str) or not LABEL_PATTERN.fullmatch(label):
+    if not isinstance(label, str) or not STRUCTURED_FIELD_KEY_PATTERN.fullmatch(label):
         raise ValueError(f"Invalid signature label: {label!r}. Labels must be valid Structured Field dictionary keys.")
 
     if not isinstance(message, HTTPRequest | HTTPResponse):
         raise TypeError("Unsupported message type")
 
-    # We won't support signing of HTTP responses at the moment.
-    if isinstance(message, HTTPResponse):
-        raise NotImplementedError("Signing of HTTP responses is not yet implemented")
+    if policy is not None and not isinstance(policy, SigningPolicy):
+        raise TypeError("Invalid signing policy")
 
-    context = HTTPRequestContext(message)
+    context = _create_message_context(message)
 
     if context.header_values("Signature-Input") or context.header_values("Signature"):
         raise ValueError("Message already contains a signature")
@@ -48,34 +53,19 @@ def sign(
     if nonce is not None:
         if not isinstance(nonce, str):
             raise TypeError("Nonce must be a string")
-        if not nonce:
+        if nonce == "":
             raise ValueError("Nonce must not be empty")
 
-    return _sign_request(context, signer, policy=policy, label=label, nonce=nonce)
-
-
-def _sign_request(
-    context: HTTPRequestContext,
-    signer: Signer,
-    *,
-    policy: SigningPolicy | None = None,
-    label: str,
-    nonce: str | None,
-) -> HeaderFields:
-
-    if policy is None:
-        policy = SigningPolicy.default_request()
-
-    # Validate the target URI before processing the body.
-    _ = context.parsed_url
+    if isinstance(context, HTTPRequestContext):
+        if policy is None:
+            policy = SigningPolicy.default_request()
+        _ = context.parsed_url
+    else:
+        if policy is None:
+            policy = SigningPolicy.default_response()
+        _ = context.status_code
 
     headers = list(context.headers)
-
-    for component in policy.required_components + policy.optional_components:
-        if component.from_request:
-            raise ValueError(f"Component {component} is not from the request")
-        if component.from_trailer:
-            raise ValueError(f"Trailer components are not supported: {component}")
 
     # -------- Content Digests --------
 
@@ -104,15 +94,15 @@ def _sign_request(
         headers = [h for h in headers if not h.matches("Content-Digest")]
         digest_members: HttpSfDictionaryType = {**header_digests}
         headers.append(HeaderField("Content-Digest", http_sf_ser(digest_members)))
-        # Generated digests belong to a new immutable request, not the caller's.
-        context = HTTPRequestContext(replace(context.message, headers=tuple(headers)))
+        # Generated digests belong to a new immutable message, not the caller's.
+        context = _create_message_context(replace(context.message, headers=tuple(headers)))
 
     # -------- Validate components to include in the base signature  --------
 
     components_we_will_sign: list[Component] = []
 
     for component in policy.required_components + policy.optional_components:
-        present = _request_component_available(
+        present = _component_available(
             component,
             context=context,
         )
@@ -147,7 +137,7 @@ def _sign_request(
 
     # -------- Construct the signature base --------
 
-    signature_base, signature_params = _build_request_signature_base(
+    signature_base, signature_params, _ = _build_signature_base(
         context,
         components=components_we_will_sign,
         signature_parameters=signature_parameters,

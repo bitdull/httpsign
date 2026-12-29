@@ -4,7 +4,7 @@ import pytest
 from http_sf import Token as HttpSfToken
 from http_sf import ser as http_sf_ser
 
-from httpsign import verify
+from httpsign import VerificationResult, verify
 from httpsign.component import Component
 from httpsign.exceptions import PolicyViolationError, SignatureFormatError
 from httpsign.message import HeaderField, HTTPRequest
@@ -57,7 +57,7 @@ class TestVerifyMetadata:
 
         with patch("httpsign.verification.time", return_value=now):
             if error is None:
-                assert verify(message, verifier, policy=policy, replay_cache=cache) is None
+                assert isinstance(verify(message, verifier, policy=policy, replay_cache=cache), VerificationResult)
             else:
                 with pytest.raises(error_type, match=error):
                     verify(message, verifier, policy=policy, replay_cache=cache)

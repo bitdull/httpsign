@@ -9,11 +9,57 @@ import pytest
 from httpsign import sign
 from httpsign.algorithms import DigestAlgorithm
 from httpsign.component import Component
-from httpsign.message import HeaderField, HTTPRequest
+from httpsign.message import HeaderField, HTTPRequest, HTTPResponse
 from httpsign.policy_sign import SigningPolicy
 
 
 class TestSign:
+    @pytest.mark.parametrize(
+        "message",
+        (HTTPRequest("GET", "https://example.com/", ()), HTTPResponse(200, ())),
+    )
+    def test_invalid_policy_type_rejected(self, message):
+        signer = Mock()
+        with pytest.raises(TypeError, match="Invalid signing policy"):
+            sign(message, signer, policy=object())
+        signer.sign.assert_not_called()
+
+    @pytest.mark.parametrize("optional", (False, True))
+    def test_options_request_target_without_path_rejected(self, optional):
+        message = HTTPRequest("OPTIONS", "https://example.com", ())
+        component = Component("@request-target")
+        policy = SigningPolicy(
+            required_components=(Component("@method"),) if optional else (component,),
+            optional_components=(component,) if optional else (),
+        )
+        signer = Mock()
+        with pytest.raises(ValueError, match="OPTIONS request-target without a path is not supported"):
+            sign(message, signer, policy=policy)
+        signer.sign.assert_not_called()
+
+    def test_options_origin_form_request_target_supported(self):
+        message = HTTPRequest("OPTIONS", "https://example.com/", ())
+        policy = SigningPolicy(required_components=(Component("@request-target"),))
+        signer = Mock(algorithm="ed25519", key_id="test-key")
+        signer.sign.return_value = b"test signature"
+        sign(message, signer, policy=policy)
+        assert signer.sign.call_args.args[0].startswith(b'"@request-target": /\n')
+
+    def test_unknown_structured_field_type_rejected(self):
+        message = HTTPRequest("GET", "https://example.com/", (HeaderField("X-Unregistered", "item=1"),))
+        policy = SigningPolicy(required_components=(Component("x-unregistered", (("sf", True),)),))
+        signer = Mock()
+        with pytest.raises(ValueError, match="Unknown Structured Field type"):
+            sign(message, signer, policy=policy)
+        signer.sign.assert_not_called()
+
+    @pytest.mark.parametrize("body", ("text", 42, object()))
+    def test_invalid_body_type_rejected(self, body):
+        signer = Mock()
+        with pytest.raises(TypeError, match="Content digest requires bytes or a seekable binary stream"):
+            sign(HTTPRequest("POST", "https://example.com/", (), body), signer)
+        signer.sign.assert_not_called()
+
     @pytest.mark.parametrize("require_nonce", (True, False))
     def test_explicit_empty_nonce_rejected(self, require_nonce):
         policy = SigningPolicy(required_components=(Component("@method"),), require_nonce=require_nonce)

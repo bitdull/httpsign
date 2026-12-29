@@ -2,12 +2,15 @@
 
 import hmac
 from base64 import b64decode
+from dataclasses import replace
 from unittest.mock import Mock, patch
+
+import pytest
 
 from httpsign import sign
 from httpsign.algorithms import DigestAlgorithm
 from httpsign.component import Component
-from httpsign.message import HeaderField, HTTPRequest
+from httpsign.message import HeaderField, HTTPRequest, HTTPResponse
 from httpsign.policy_sign import SigningPolicy
 
 CONTENT_DIGEST = "sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:"
@@ -102,6 +105,123 @@ class TestRFC9421:
 
         signer.sign.assert_called_once_with(expected_base)
         assert headers[-2] == HeaderField("Signature-Input", f"sig-b23={params}")
+
+    @patch("httpsign.signing.time.time", return_value=1618884473)
+    def test_b24_response(self, _time):
+        # RFC 9421, Appendix B.2.4: assert the base, not a deterministic ECDSA signature.
+        digest = "sha-512=:mEWXIS7MaLRuGgxOBdODa3xqM1XdEvxoYhvlCFJ41QJgJc4GTsPp29l5oGX69wWdXymyU0rjJuahq4l5aGgfLQ==:"
+        response = HTTPResponse(
+            200,
+            (
+                HeaderField("Date", "Tue, 20 Apr 2021 02:07:56 GMT"),
+                HeaderField("Content-Type", "application/json"),
+                HeaderField("Content-Digest", digest),
+                HeaderField("Content-Length", "23"),
+            ),
+            b'{"message": "good dog"}',
+        )
+        signer = Mock(algorithm="ecdsa-p256-sha256", key_id="test-key-ecc-p256")
+        signer.sign.return_value = b"test signature"
+        policy = SigningPolicy(
+            required_components=(
+                Component("@status"),
+                Component("content-type"),
+                Component("content-digest"),
+                Component("content-length"),
+            ),
+            require_nonce=False,
+            include_alg=False,
+        )
+        params = (
+            '("@status" "content-type" "content-digest" "content-length");created=1618884473;keyid="test-key-ecc-p256"'
+        )
+        expected_base = (
+            '"@status": 200\n'
+            '"content-type": application/json\n'
+            f'"content-digest": {digest}\n'
+            '"content-length": 23\n'
+            f'"@signature-params": {params}'
+        ).encode("ascii")
+        headers = sign(response, signer, policy=policy, label="sig-b24")
+        signer.sign.assert_called_once_with(expected_base)
+        assert headers[-2] == HeaderField("Signature-Input", f"sig-b24={params}")
+
+    @patch("httpsign.signing.time.time", return_value=1618884479)
+    @pytest.mark.parametrize("signed_request", (False, True))
+    def test_section_24_related_request_components(self, _time, signed_request):
+        # RFC 9421, Section 2.4: both its response-to-unsigned-request and
+        # response-to-signed-request examples.
+        request = TEST_REQUEST
+        req = (("req", True),)
+        covered = (
+            Component("@status"),
+            Component("content-digest"),
+            Component("content-type"),
+            Component("@authority", req),
+            Component("@method", req),
+            Component("@path", req),
+        )
+        identifiers = '"@status" "content-digest" "content-type" "@authority";req "@method";req "@path";req'
+        lines = ['"@authority";req: example.com', '"@method";req: POST', '"@path";req: /foo']
+        if signed_request:
+            request = replace(
+                request,
+                headers=(
+                    *request.headers,
+                    HeaderField(
+                        "Signature-Input",
+                        'sig1=("@method" "@authority" "@path" "@query" "content-digest" "content-type" "content-length")'
+                        ';created=1618884475;keyid="test-key-rsa-pss"',
+                    ),
+                    HeaderField(
+                        "Signature",
+                        "sig1=:e8UJ5wMiRaonlth5ERtE8GIiEH7Akcr493nQ07VPNo6y3qvjdKt0fo8VHO8xXDjmtYoatGYBGJVlMfIp06eVMEy"
+                        "NW2I4vN7XDAz7m5v1108vGzaDljrd0H8+SJ28g7bzn6h2xeL/8q+qUwahWA/JmC8aOC9iVnwbOKCc0WSrLgWQwTY6VL"
+                        "p42Qt7jjhYT5W7/wCvfK9A1VmHH1lJXsV873Z6hpxesd50PSmO+xaNeYvDLvVdZlhtw5PCtUYzKjHqwmaQ6DEuM8udR"
+                        "jYsoNqp2xZKcuCO1nKc0V3RjpqMZLuuyVbHDAbCzr0pg2d2VM/OC33JAU7meEjjaNz+d7LWPg==:",
+                    ),
+                ),
+            )
+            covered += (Component("@query", req),)
+            identifiers += ' "@query";req'
+            lines.append('"@query";req: ?param=Value&Pet=dog')
+        covered += (Component("content-digest", req),)
+        identifiers += ' "content-digest";req'
+        lines.append(f'"content-digest";req: {CONTENT_DIGEST}')
+        if signed_request:
+            covered += (Component("content-type", req), Component("content-length", req))
+            identifiers += ' "content-type";req "content-length";req'
+            lines += ['"content-type";req: application/json', '"content-length";req: 18']
+
+        digest = "sha-512=:0Y6iCBzGg5rZtoXS95Ijz03mslf6KAMCloESHObfwnHJDbkkWWQz6PhhU9kxsTbARtY2PTBOzq24uJFpHsMuAg==:"
+        response = HTTPResponse(
+            503,
+            (
+                HeaderField("Date", "Tue, 20 Apr 2021 02:07:56 GMT"),
+                HeaderField("Content-Type", "application/json"),
+                HeaderField("Content-Length", "62"),
+                HeaderField("Content-Digest", digest),
+            ),
+            b'{"busy": true, "message": "Your call is very important to us"}',
+            request,
+        )
+        signer = Mock(algorithm="ecdsa-p256-sha256", key_id="test-key-ecc-p256")
+        signer.sign.return_value = b"test signature"
+        policy = SigningPolicy(required_components=covered, require_nonce=False, include_alg=False)
+        params = f'({identifiers});created=1618884479;keyid="test-key-ecc-p256"'
+        expected_base = "\n".join(
+            [
+                '"@status": 503',
+                f'"content-digest": {digest}',
+                '"content-type": application/json',
+                *lines,
+                f'"@signature-params": {params}',
+            ]
+        ).encode("ascii")
+        headers = sign(response, signer, policy=policy, label="reqres")
+        signer.sign.assert_called_once_with(expected_base)
+        assert headers[-2] == HeaderField("Signature-Input", f"reqres={params}")
+        assert response.request is request
 
     @patch("httpsign.signing.time.time", return_value=1618884473)
     def test_b25_hmac_sha256(self, _time):

@@ -2,6 +2,9 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from .constants import STRUCTURED_FIELD_KEY_PATTERN
+from .query_encoding import _validate_query_parameter_name
+
 type ComponentParameter = tuple[Literal["sf", "bs", "tr", "req"], bool] | tuple[Literal["key", "name"], str]
 
 DERIVED_COMPONENTS = frozenset(
@@ -72,9 +75,15 @@ class Component:
             if name in BOOLEAN_PARAMETERS:
                 if type(value) is not bool:
                     raise ValueError(f"{name} must be a boolean")
+                if not value:
+                    raise ValueError(f"{name} must be True when present")
             elif name in STRING_PARAMETERS:
                 if not isinstance(value, str):
                     raise ValueError(f"{name} must be a string")
+                if name == "name":
+                    _validate_query_parameter_name(value)
+                elif name == "key" and not STRUCTURED_FIELD_KEY_PATTERN.fullmatch(value):
+                    raise ValueError(f"Invalid Structured Field dictionary key: {value!r}")
             else:
                 raise ValueError(f"Unknown parameter: {name}")
 

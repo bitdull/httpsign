@@ -131,3 +131,21 @@ class TestVerificationPolicy:
                 **{name: (component,)},
                 content_digest_algorithms=(),
             )
+
+    @pytest.mark.parametrize("name", ("required_components", "required_if_present"))
+    @pytest.mark.parametrize("key", ("sha-512", "md5"))
+    def test_required_keyed_algorithm_must_be_permitted_at_construction(self, name, key):
+        component = Component("content-digest", (("key", key),))
+        with pytest.raises(ValueError, match="Required Content-Digest algorithm not permitted"):
+            self.policy(
+                **{name: (component,)},
+                content_digest_algorithms=(DigestAlgorithm.SHA_256,),
+            )
+
+    @pytest.mark.parametrize("name", ("required_components", "required_if_present"))
+    def test_required_keyed_algorithm_is_permitted(self, name):
+        component = Component("content-digest", (("key", "sha-256"),))
+        self.policy(
+            **{name: (component,)},
+            content_digest_algorithms=(DigestAlgorithm.SHA_256,),
+        )

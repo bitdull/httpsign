@@ -14,7 +14,7 @@ import boto3
 from botocore.exceptions import ClientError
 from botocore.stub import ANY, Stubber
 
-from httpsign import HTTPRequest, sign, verify
+from httpsign import HTTPRequest, VerificationResult, sign, verify
 from httpsign.algorithms import SignatureAlgorithm
 from httpsign.backends.aws import KmsKey
 from httpsign.exceptions import InvalidSignatureError, SignatureInputError, VerificationInputError
@@ -344,7 +344,7 @@ def test_invalid_signature_rejected_by_http_verification(client):
         with pytest.raises(InvalidSignatureError):
             verify(signed, kms_key, replay_cache=InMemoryReplayCache())
         stub.add_response("verify", {"SignatureValid": True}, {**params, "Signature": signature})
-        assert verify(signed, kms_key, replay_cache=InMemoryReplayCache()) is None
+        assert isinstance(verify(signed, kms_key, replay_cache=InMemoryReplayCache()), VerificationResult)
         stub.assert_no_pending_responses()
 
 

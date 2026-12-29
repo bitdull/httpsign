@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 from http_sf import ser as http_sf_ser
 
-from httpsign import sign, verify
+from httpsign import VerificationResult, sign, verify
 from httpsign.algorithms import DigestAlgorithm
 from httpsign.component import Component
 from httpsign.exceptions import ContentDigestError
@@ -72,7 +72,7 @@ class TestVerifyContentDigest:
         )
         with patch("httpsign.verification.time", return_value=1000):
             if error is None:
-                assert verify(message, verifier, policy=policy, replay_cache=cache) is None
+                assert isinstance(verify(message, verifier, policy=policy, replay_cache=cache), VerificationResult)
             else:
                 with pytest.raises(error_type, match=error) as rejected:
                     verify(message, verifier, policy=policy, replay_cache=cache)
@@ -174,24 +174,6 @@ class TestVerifyContentDigest:
             error="No covered Content-Digest algorithms",
         )
 
-    def test_required_keyed_algorithm_must_be_permitted(self, subtests):
-        component = Component("content-digest", (("key", "sha-256"),))
-        whole_field = Component("content-digest")
-        for required, conditional in (
-            ((component,), ()),
-            ((), (component,)),
-        ):
-            with subtests.test(required=required, conditional=conditional):
-                self.check_digests(
-                    digest_header({"sha-256": SHA256, "sha-512": SHA512}),
-                    components=(component, whole_field),
-                    required=required,
-                    conditional=conditional,
-                    algorithms=(DigestAlgorithm.SHA_512,),
-                    error="Required Content-Digest algorithm not permitted",
-                    error_type=ValueError,
-                )
-
     def test_additional_unsupported_keyed_digest_can_be_ignored(self):
         approved = Component("content-digest", (("key", "sha-512"),))
         additional = Component("content-digest", (("key", "md5"),))
@@ -238,7 +220,7 @@ class TestVerifyContentDigest:
             def read(self, *args, **kwargs):
                 raise AssertionError("Unsigned content must not be read for digest validation")
 
-        with patch("httpsign.request_context._parse_content_digest") as parse:
+        with patch("httpsign.message_context._parse_content_digest") as parse:
             self.check_digests(
                 HeaderField("Content-Digest", "malformed unsigned digest!"),
                 components=(),
@@ -315,4 +297,13 @@ class TestVerifyContentDigest:
             body=NonSeekableBody(BODY),
             error="Content digest requires a seekable binary stream",
             error_type=ValueError,
+        )
+
+    @pytest.mark.parametrize("body", ("text", 42, object()))
+    def test_invalid_body_type_is_a_caller_error(self, body):
+        self.check_digests(
+            digest_header({"sha-512": SHA512}),
+            body=body,
+            error="Content digest requires bytes or a seekable binary stream",
+            error_type=TypeError,
         )
