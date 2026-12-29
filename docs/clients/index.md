@@ -42,3 +42,12 @@ loop. The asynchronous examples move signing into a worker thread; ensure your
 chosen signer is safe to use in that context.
 
 See [Signing HTTP requests](../signing.md) for the signing API.
+
+To verify a signed response, retain the original request if the response
+signature covers request components. Construct an `HTTPResponse` from the
+actual status, individual response header fields and body bytes, before
+content decoding. Many clients automatically decompress responses by
+default; use their raw content access when verifying a covered
+Content-Digest. See the [Requests response verification example](requests.md#verify-a-signed-response)
+for a concrete implementation, and [Verifying HTTP responses](../verification.md#verifying-http-responses)
+for the verification API and request correlation requirements.

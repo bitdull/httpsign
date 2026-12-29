@@ -3,6 +3,7 @@ from typing import Self
 
 from .algorithms import DigestAlgorithm
 from .component import Component
+from .structured_fields import _validate_structured_field_component
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,7 @@ class VerificationPolicy:
             if component in seen:
                 raise ValueError(f"Duplicate component: {component}")
             seen.add(component)
+            _validate_structured_field_component(component)
 
         for name in (
             "require_created",
@@ -136,6 +138,38 @@ class VerificationPolicy:
                 Component("content-type"),
                 Component("content-encoding"),
                 Component("authorization"),
+            ),
+            require_created=True,
+            require_expires=True,
+            max_components=64,
+            max_age=20,
+            clock_skew=4,
+            require_nonce=True,
+            require_keyid=True,
+            require_alg=False,
+            tag=None,
+            content_digest_algorithms=(
+                DigestAlgorithm.SHA_256,
+                DigestAlgorithm.SHA_512,
+            ),
+        )
+
+    @classmethod
+    def default_response(cls) -> Self:
+        """Return the current default response verification policy."""
+        return cls.default_response_v1()
+
+    @classmethod
+    def default_response_v1(cls) -> Self:
+        """Return the version 1 default response verification policy."""
+        return cls(
+            required_components=(
+                Component("@status"),
+                Component("content-digest"),
+            ),
+            required_if_present=(
+                Component("content-type"),
+                Component("content-encoding"),
             ),
             require_created=True,
             require_expires=True,

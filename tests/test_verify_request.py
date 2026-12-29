@@ -7,7 +7,7 @@ from http_sf import ser as http_sf_ser
 from httpsign import VerificationResult, verify
 from httpsign.component import Component
 from httpsign.exceptions import SignatureFormatError
-from httpsign.message import HeaderField, HTTPRequest, HTTPResponse
+from httpsign.message import HeaderField, HTTPRequest
 from httpsign.message_context import HTTPRequestContext
 from httpsign.policy_verify import VerificationPolicy
 from httpsign.replay_cache import ReplayCache
@@ -80,10 +80,6 @@ class TestVerifyRequestInput:
     def test_unsupported_message_type(self):
         with pytest.raises(TypeError, match="Unsupported message type"):
             verify(None, self.verifier, replay_cache=self.cache)
-
-    def test_response_not_supported(self):
-        with pytest.raises(NotImplementedError, match="Verification of HTTP responses"):
-            verify(HTTPResponse(200, ()), self.verifier, replay_cache=self.cache)
 
     def test_invalid_policy_type_rejected(self):
         with pytest.raises(TypeError, match="Invalid verification policy"):

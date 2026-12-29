@@ -127,6 +127,15 @@ else:
 Replay rejected
 ```
 
+## Signed responses
+
+The default response policies authenticate the response status, content and
+applicable content metadata, but do not establish that the response belongs
+to a particular request. Where that association matters, require related
+request components (`req`) and supply the original request as sent in
+`HTTPResponse.request`. See [Verifying HTTP responses](verification.md#verifying-http-responses)
+for an example.
+
 ## Next steps
 
 - [HTTP client integrations](clients/index.md) show how to sign requests

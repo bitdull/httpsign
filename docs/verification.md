@@ -1,7 +1,9 @@
-# Verifying HTTP requests
+# Verifying HTTP messages
 
 Verification requires a configured, trusted verifier and the actual received
-request. With the default policy it also requires a replay cache.
+request or response. With the default policy it also requires a replay cache.
+
+## Verifying HTTP requests
 
 ```python
 from httpsign import VerificationError, verify
@@ -35,9 +37,9 @@ if authorization is not None:
 ```
 
 A lookup returning `None` means that component was **not covered by the selected
-signature**, not that the header or query parameter is absent from the request.
+signature**, not that the header or query parameter is absent from the message.
 It may be present but unsigned. Do not fall back to an unsigned value from the
-request when your application requires an authenticated value.
+message when your application requires an authenticated value.
 
 Use `required_components` to require both presence and signature coverage, or
 `required_if_present` to require coverage whenever a component is present. An
@@ -74,9 +76,14 @@ Your application is responsible for resolving that key ID to a trusted
 `Verifier` and passing it to `verify()`.
 
 The key ID is **untrusted** until the signature is verified. It may be
-`None`, and malformed signature metadata can raise `ValueError`. Reject
-missing or unknown key IDs and select the key and permitted algorithm from
-trusted configuration, not from the request itself.
+`None`, and malformed signature metadata can raise `ValueError` from
+`get_unverified_parameters()`, before `verify()` is called. Handle that
+`ValueError` separately around metadata extraction and reject the message;
+catching only `VerificationError` will not handle it. Do not catch every
+`ValueError` from `verify()` as a rejected message, since configuration
+errors also raise it. Reject missing or unknown key IDs and select the
+key and permitted algorithm from trusted configuration, not from the
+message itself.
 
 Verification confirms the signature under the configured key and policy.
 Your application still owns authorisation.
@@ -102,12 +109,119 @@ automatically verified.
 All six derive from `VerificationError`, which derives from `ValueError`.
 Catch `VerificationError` to handle normal verification rejection without
 returning sensitive details. Do not treat a configuration exception, key-store
-outage, network failure or exhausted replay cache as a valid request.
+outage, network failure or exhausted replay cache as a valid message.
 Operational failures keep their original exception types and should be handled
-separately; fail closed and alert or retry according to your service policy.
+separately; fail closed and alert or retry according to your application policy.
 
 See [Replay protection](replay-protection.md) and the
 [exception reference](reference/exceptions.md).
 
 For examples of reconstructing and verifying requests in a server, see
 [Web framework integrations](frameworks/index.md).
+
+
+(verifying-http-responses)=
+## Verifying HTTP responses
+
+Use the same verification function with an `HTTPResponse` describing the
+actual received status, headers and content. The verifier must be configured
+with a trusted key for the expected server.
+
+```python
+from httpsign import HTTPResponse, VerificationError, verify
+
+response = HTTPResponse(
+    status_code=received_status,
+    headers=received_headers,
+    body=received_body,
+)
+
+try:
+    result = verify(response, verifier, replay_cache=replay_cache)
+except VerificationError:
+    # Reject the response. Do not use its unauthenticated contents.
+    raise
+```
+
+Here `received_headers` is a sequence of actual response `HeaderField`
+instances, preserving repeated fields and their order. Supply the actual
+content bytes before automatic content decoding (for example, before
+decompressing gzip content), without HTTP transfer framing. Use `None` or
+`b""` for empty content. Do not interpret JSON or other application data
+until verification succeeds.
+
+The [default response policy](policies.md#default-response-policies-v1)
+covers status and body integrity, but is not sufficient to establish that a
+response was generated for your particular request.
+
+### Require coverage of the originating request
+
+To verify a response signature with `req` components, retain the actual
+request as sent, including its final headers and the body if its digest is
+covered. Supply that locally retained message in `HTTPResponse.request`.
+Do not construct it from untrusted response fields.
+
+If the configured verification policy uses `req` (including
+`required_if_present`), omitting the original request is a caller error
+and raises `ValueError` outside the `VerificationError` hierarchy. If only
+the received signature uses `req` and no original request is available,
+verification raises `SignatureFormatError`.
+
+The following complete example uses the same four request components as
+[the response signing example](signing.md#covering-the-originating-request).
+It demonstrates Alice retaining her original request and verifying Bob's
+response with Bob's trusted public key. For the demonstration, the two
+parties run in the same process without an HTTP transport.
+
+```{literalinclude} examples/response_binding.py
+:language: python
+```
+
+```{testcode} response_binding
+:hide:
+
+import runpy
+
+example = runpy.run_module("response_binding", run_name="__main__")
+```
+
+```{testoutput} response_binding
+:hide:
+
+Response verified
+```
+
+```{testcode} response_binding
+:hide:
+
+from dataclasses import replace
+from httpsign import HeaderField, InMemoryReplayCache, InvalidSignatureError, verify
+
+request = example["original_request"]
+different_request = replace(
+    request,
+    headers=tuple(
+        HeaderField(h.name, "different-request-id") if h.matches("X-Request-Id") else h
+        for h in request.headers
+    ),
+)
+try:
+    verify(
+        replace(example["received"], request=different_request),
+        example["server_verifier"],
+        policy=example["verification"],
+        replay_cache=InMemoryReplayCache(),
+    )
+except InvalidSignatureError:
+    pass
+else:
+    raise AssertionError("Response accepted for a different originating request")
+```
+
+The original request must contain the digest and a locally generated unique
+request identifier. Verification binds the covered values to the retained
+request, and validates the covered request digest against that request's
+body. It does not verify the original request signature or authenticate
+unsigned fields. Replay protection is not a substitute for this request
+correlation. If a signature covers only the request method and URI, it may
+still apply to multiple requests with those same values.

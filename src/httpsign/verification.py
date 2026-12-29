@@ -21,12 +21,18 @@ from .exceptions import (
     VerificationInputError,
 )
 from .message import HTTPRequest, HTTPResponse
-from .message_components import _component_available
-from .message_context import HTTPRequestContext
+from .message_components import _component_available, _component_context, _validate_component_context
+from .message_context import HTTPRequestContext, MessageContext, _create_message_context
 from .policy_verify import VerificationPolicy
 from .replay_cache import ReplayCache, ReplayCacheExpiredError
 from .signature_base import _build_signature_base
-from .signature_fields import SignatureParameters, _parse_signature_fields, _parse_signature_parameters
+from .signature_fields import (
+    SignatureParameters,
+    _parse_signature_fields,
+    _parse_signature_parameters,
+    _validate_algorithm,
+    _validate_key_id,
+)
 from .verifier import Verifier
 
 
@@ -49,7 +55,7 @@ def verify(
 ) -> VerificationResult:
     """Verify a message using a trusted verifier and verification policy.
 
-    Return a VerificationResult on success and raise VerificationError for a rejected request.
+    Return a VerificationResult on success and raise VerificationError for a rejected message.
     Configuration and operational backend failures raise their original exceptions.
     A nonce is claimed when present and a replay cache is supplied. The
     default policy requires both a nonce and a replay cache.
@@ -61,25 +67,31 @@ def verify(
     if not isinstance(message, (HTTPRequest, HTTPResponse)):
         raise TypeError("Unsupported message type")
 
-    if isinstance(message, HTTPResponse):
-        raise NotImplementedError("Verification of HTTP responses is not yet implemented")
-
-    context = HTTPRequestContext(message)
+    context = _create_message_context(message)
 
     if policy is not None and not isinstance(policy, VerificationPolicy):
         raise TypeError("Invalid verification policy")
 
     if policy is None:
-        policy = VerificationPolicy.default_request()
+        policy = (
+            VerificationPolicy.default_request()
+            if isinstance(context, HTTPRequestContext)
+            else VerificationPolicy.default_response()
+        )
 
     if policy.require_nonce and replay_cache is None:
         raise ValueError("Replay cache required by verification policy")
 
+    key_id = _validate_key_id(verifier.key_id)
+    signature_algorithm = _validate_algorithm(verifier.algorithm)
+
+    # Validate policy component applicability before handling received signature errors,
+    # so a misconfigured policy raises ValueError rather than VerificationError.
     for component in policy.required_components + policy.required_if_present:
-        _validate_request_component(component)
+        _validate_component_context(component, context)
 
     try:
-        label, component_identifiers, parameters, signature = _parse_signature_fields(context.message, label=label)
+        label, component_identifiers, raw_parameters, signature = _parse_signature_fields(context, label=label)
 
         # Bound work on untrusted coverage before resolving any component.
         if len(component_identifiers) > policy.max_components:
@@ -101,7 +113,7 @@ def verify(
                 name,
                 cast(tuple[ComponentParameter, ...], tuple(component_parameters.items())),
             )
-            _validate_request_component(component)
+            _validate_component_context(component, context)
 
             if component in covered_components:
                 raise SignatureFormatError(f"Duplicate covered component: {component}")
@@ -113,29 +125,24 @@ def verify(
             if component not in covered_components:
                 raise PolicyViolationError(f"Required component not covered by signature: {component}")
 
-        # Validate the target URI even if no derived component requires it.
-        _ = context.parsed_url
+        # Validate the target URI or status even if not covered by the signature.
+        if isinstance(context, HTTPRequestContext):
+            _ = context.parsed_url
+        else:
+            _ = context.status_code
 
         for component in policy.required_if_present:
-            if (
-                _component_available(
-                    component,
-                    context=context,
-                )
-                and component not in covered_components
-            ):
+            available = _component_available(component, context=context)
+            if available and component not in covered_components:
                 raise PolicyViolationError(f"Component present but not covered by signature: {component}")
 
         for component in components:
-            if not _component_available(
-                component,
-                context=context,
-            ):
-                raise SignatureFormatError(f"Covered component not present in request: {component}")
+            if not _component_available(component, context=context):
+                raise SignatureFormatError(f"Covered component not present in message: {component}")
 
         # -------- Validate signature parameters --------
 
-        metadata = _parse_signature_parameters(parameters)
+        signature_parameters = _parse_signature_parameters(raw_parameters)
     except _ContentDigestFormatError as exc:
         raise ContentDigestError(str(exc)) from exc
     except VerificationError:
@@ -144,12 +151,12 @@ def verify(
         raise SignatureFormatError(str(exc)) from exc
 
     for name, required, value in (
-        ("created", policy.require_created, metadata.created),
-        ("expires", policy.require_expires, metadata.expires),
-        ("nonce", policy.require_nonce, metadata.nonce),
-        ("keyid", policy.require_keyid, metadata.key_id),
-        ("alg", policy.require_alg, metadata.algorithm),
-        ("tag", policy.tag is not None, metadata.tag),
+        ("created", policy.require_created, signature_parameters.created),
+        ("expires", policy.require_expires, signature_parameters.expires),
+        ("nonce", policy.require_nonce, signature_parameters.nonce),
+        ("keyid", policy.require_keyid, signature_parameters.key_id),
+        ("alg", policy.require_alg, signature_parameters.algorithm),
+        ("tag", policy.tag is not None, signature_parameters.tag),
     ):
         if required and value is None:
             raise PolicyViolationError(f"Missing required signature parameter: {name}")
@@ -157,36 +164,36 @@ def verify(
     now = int(time())
     expires_at: int | None = None
 
-    if metadata.created is not None:
-        if metadata.created > now + policy.clock_skew:
+    if signature_parameters.created is not None:
+        if signature_parameters.created > now + policy.clock_skew:
             raise PolicyViolationError("Signature created in the future")
 
         if policy.max_age is not None:
-            expires_at = metadata.created + policy.max_age + policy.clock_skew
+            expires_at = signature_parameters.created + policy.max_age + policy.clock_skew
             if now > expires_at:
                 raise PolicyViolationError("Signature exceeds maximum age")
 
-    if metadata.expires is not None:
-        signature_expires_at = metadata.expires + policy.clock_skew
+    if signature_parameters.expires is not None:
+        signature_expires_at = signature_parameters.expires + policy.clock_skew
         if now > signature_expires_at:
             raise PolicyViolationError("Signature has expired")
 
-        if metadata.created is not None and metadata.expires <= metadata.created:
+        if signature_parameters.created is not None and signature_parameters.expires <= signature_parameters.created:
             raise PolicyViolationError("Signature expires must be later than created")
 
         # Use the earlier of the maximum age and the explicit expiry.
         expires_at = signature_expires_at if expires_at is None else min(expires_at, signature_expires_at)
 
-    if metadata.key_id is not None and metadata.key_id != verifier.key_id:
+    if signature_parameters.key_id is not None and signature_parameters.key_id != key_id:
         raise PolicyViolationError("Signature keyid does not match verifier key ID")
 
-    if metadata.algorithm is not None and metadata.algorithm != verifier.algorithm:
+    if signature_parameters.algorithm is not None and signature_parameters.algorithm != signature_algorithm:
         raise PolicyViolationError("Signature alg does not match verifier algorithm")
 
-    if policy.tag is not None and metadata.tag != policy.tag:
+    if policy.tag is not None and signature_parameters.tag != policy.tag:
         raise PolicyViolationError("Signature tag does not match verification policy")
 
-    if metadata.nonce == "":
+    if signature_parameters.nonce == "":
         raise PolicyViolationError("Signature nonce must not be empty")
 
     # -------- Reconstruct the signature base --------
@@ -195,7 +202,7 @@ def verify(
         signature_base, _, component_values = _build_signature_base(
             context,
             components=components,
-            signature_parameters=parameters,
+            signature_parameters=raw_parameters,
         )
     except _ContentDigestFormatError as exc:
         raise ContentDigestError(str(exc)) from exc
@@ -217,29 +224,11 @@ def verify(
 
     digest_components = [component for component in components if component.name == "content-digest"]
 
-    if digest_components:
-        try:
-            header_digests = context.content_digests
-        except ValueError as exc:
-            raise ContentDigestError(str(exc)) from exc
-
-        if any(component.dictionary_key is None for component in digest_components):
-            # A covered field without a key parameter protects the whole dictionary.
-            covered_algorithms = set(header_digests)
-        else:
-            covered_algorithms = {
-                component.dictionary_key for component in digest_components if component.dictionary_key is not None
-            }
-
-        algorithms = [algorithm for algorithm in policy.content_digest_algorithms if algorithm in covered_algorithms]
-        if not algorithms:
-            raise ContentDigestError("No covered Content-Digest algorithms permitted by verification policy")
-
-        for algorithm in algorithms:
-            try:
-                _validate_content_digest(context.body, algorithm, header_digests[algorithm][0])
-            except _ContentDigestMismatchError as exc:
-                raise ContentDigestError(str(exc)) from exc
+    for from_request in (False, True):
+        covered_digests = [component for component in digest_components if component.from_request == from_request]
+        if covered_digests:
+            source = _component_context(covered_digests[0], context)
+            _validate_covered_content_digests(source, covered_digests, policy)
 
     # -------- Replay protection --------
 
@@ -247,12 +236,12 @@ def verify(
     if expires_at is not None and int(time()) > expires_at:
         raise PolicyViolationError("Signature expired during verification")
 
-    if metadata.nonce is not None and replay_cache is not None:
+    if signature_parameters.nonce is not None and replay_cache is not None:
         if expires_at is None:
             raise PolicyViolationError("Replay protection requires a bounded signature validity window")
 
         try:
-            claimed = replay_cache.claim(verifier.key_id, metadata.nonce, expires_at=expires_at)
+            claimed = replay_cache.claim(key_id, signature_parameters.nonce, expires_at=expires_at)
         except ReplayCacheExpiredError as exc:
             raise PolicyViolationError("Signature expired during verification") from exc
         if type(claimed) is not bool:
@@ -260,13 +249,34 @@ def verify(
         if not claimed:
             raise ReplayDetectedError("Replay detected: signature nonce has already been claimed")
 
-    return VerificationResult(label=label, parameters=metadata, components=component_values)
+    return VerificationResult(label=label, parameters=signature_parameters, components=component_values)
 
 
-def _validate_request_component(component: Component) -> None:
-    if component.from_request:
-        raise ValueError(f"Invalid request component: {component}")
-    if component.from_trailer:
-        raise ValueError(f"Trailer components are not supported: {component}")
-    if component.name == "@status":
-        raise ValueError(f"Invalid request component: {component}")
+def _validate_covered_content_digests(
+    context: MessageContext,
+    components: list[Component],
+    policy: VerificationPolicy,
+) -> None:
+    """Validate the covered digest algorithms for one message's content."""
+    try:
+        header_digests = context.content_digests
+    except ValueError as exc:
+        raise ContentDigestError(str(exc)) from exc
+
+    if any(component.dictionary_key is None for component in components):
+        # A covered field without a key parameter protects the whole dictionary.
+        covered_algorithms = set(header_digests)
+    else:
+        covered_algorithms = {
+            component.dictionary_key for component in components if component.dictionary_key is not None
+        }
+
+    algorithms = [algorithm for algorithm in policy.content_digest_algorithms if algorithm in covered_algorithms]
+    if not algorithms:
+        raise ContentDigestError("No covered Content-Digest algorithms permitted by verification policy")
+
+    for algorithm in algorithms:
+        try:
+            _validate_content_digest(context.body, algorithm, header_digests[algorithm][0])
+        except _ContentDigestMismatchError as exc:
+            raise ContentDigestError(str(exc)) from exc

@@ -4,6 +4,7 @@ from typing import Self
 
 from .algorithms import DigestAlgorithm
 from .component import Component
+from .structured_fields import _validate_structured_field_component
 
 # RFC 8941, Section 3.3.3: Structured Field strings may only
 # contain printable ASCII characters (0x20 to 0x7E).
@@ -53,6 +54,7 @@ class SigningPolicy:
                 raise ValueError(f"Duplicate component: {component}")
 
             seen.add(component)
+            _validate_structured_field_component(component)
 
         # Validate signature lifetime.
         if self.lifetime is not None:

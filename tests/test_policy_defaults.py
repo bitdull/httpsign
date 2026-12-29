@@ -71,3 +71,34 @@ class TestDefaultRequestPolicy:
         assert signing.require_nonce == verification.require_nonce
         assert signing.tag == verification.tag
         assert set(signing.content_digest_algorithms) <= set(verification.content_digest_algorithms)
+
+
+class TestDefaultResponsePolicy:
+    def test_verification_alias(self):
+        assert VerificationPolicy.default_response() == VerificationPolicy.default_response_v1()
+
+    def test_verification_v1_settings(self):
+        assert VerificationPolicy.default_response_v1() == VerificationPolicy(
+            required_components=(Component("@status"), Component("content-digest")),
+            required_if_present=(Component("content-type"), Component("content-encoding")),
+            require_created=True,
+            require_expires=True,
+            max_components=64,
+            max_age=20,
+            clock_skew=4,
+            require_nonce=True,
+            require_keyid=True,
+            require_alg=False,
+            tag=None,
+            content_digest_algorithms=(DigestAlgorithm.SHA_256, DigestAlgorithm.SHA_512),
+        )
+
+    def test_v1_policies_are_compatible(self):
+        signing = SigningPolicy.default_response_v1()
+        verification = VerificationPolicy.default_response_v1()
+        assert signing.required_components == verification.required_components
+        assert signing.optional_components == verification.required_if_present
+        assert signing.lifetime == verification.max_age
+        assert signing.require_nonce == verification.require_nonce
+        assert signing.tag == verification.tag
+        assert set(signing.content_digest_algorithms) <= set(verification.content_digest_algorithms)

@@ -6,11 +6,11 @@ HTTP Message Signatures ([RFC 9421](https://www.rfc-editor.org/rfc/rfc9421)) for
 [PyPI](https://pypi.org/project/httpsign/) ·
 [Design rationale](https://github.com/bitdull/httpsign/blob/main/WHY.md)
 
-httpsign signs HTTP requests and responses, and verifies HTTP requests,
+httpsign signs and verifies HTTP requests and responses,
 independently of the HTTP client, web framework and cryptographic provider.
-It requires Python 3.13 or later. Response verification is not yet implemented.
+It requires Python 3.13 or later.
 
-**Alpha release (`0.1.0a2`):** The library is under active development. Its API may change
+**Beta release (`0.1.0b1`):** The library is under active development. Its API may change
 and it is not yet suitable for production use.
 
 The documentation covers installation, usage, security policies, supported
@@ -38,7 +38,7 @@ and the implementation straightforward to reason about.
   does not share state across processes or restarts.
 - **Trust boundaries:** key resolution, authorisation, transport and business
   rules remain application responsibilities. Verification distinguishes
-  rejected requests from configuration and operational failures.
+  rejected messages from configuration and operational failures.
 
 See [WHY.md](https://github.com/bitdull/httpsign/blob/main/WHY.md) for the
 rationale behind these decisions, including deliberate limitations. It is the

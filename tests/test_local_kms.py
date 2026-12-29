@@ -178,21 +178,23 @@ def test_sign_and_verify_http_request(client, case):
 
 
 @pytest.mark.parametrize("case", CASES, ids=case_id)
-def test_sign_http_response(client, case):
-    key = backend(client, case)
+def test_sign_and_verify_http_response(client, case):
+    signer = backend(client, case)
+    key_id = client.describe_key(KeyId=case.alias)["KeyMetadata"]["KeyId"]
+    verifier = backend(client, case, kms_key_id=key_id)
     response = HTTPResponse(200, (), b"Hello, Alice!")
-    headers = {header.name.lower(): header for header in sign(response, key)}
+    signed = replace(response, headers=sign(response, signer))
 
-    # This branch supports response signing but not HTTP-level response
-    # verification. Reconstruct the default response signature base directly.
-    params = headers["signature-input"].value.removeprefix("sig1=")
-    assert params.startswith('("@status" "content-digest");')
-    base = (
-        f'"@status": 200\n"content-digest": {headers["content-digest"].value}\n"@signature-params": {params}'
-    ).encode("ascii")
-    signature, _ = headers["signature"].as_dictionary()["sig1"]
-    assert key.verify(base, signature)
-    assert not key.verify(base.replace(b'"@status": 200', b'"@status": 201'), signature)
+    result = verify(signed, verifier, replay_cache=InMemoryReplayCache())
+    assert result.parameters.key_id == KEY_ID
+    assert result.parameters.algorithm == case.algorithm
+    assert result.components[Component("@status")] == "200"
+
+    with pytest.raises(InvalidSignatureError):
+        verify(replace(signed, status_code=201), verifier, replay_cache=InMemoryReplayCache())
+
+    with pytest.raises(ContentDigestError):
+        verify(replace(signed, body=b"Hello, Eve!"), verifier, replay_cache=InMemoryReplayCache())
 
 
 @pytest.mark.parametrize("case", CASES, ids=case_id)

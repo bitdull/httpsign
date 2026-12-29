@@ -1,6 +1,7 @@
 from .component import Component
 from .content_digest import _ContentDigestFormatError
 from .message_context import HTTPRequestContext, HTTPResponseContext, MessageContext
+from .structured_fields import _validate_structured_field_component
 
 
 def _request_query_parameter(component: Component, context: HTTPRequestContext) -> str | None:
@@ -14,20 +15,29 @@ def _request_query_parameter(component: Component, context: HTTPRequestContext) 
     return values[0] if values else None
 
 
-def _component_context(component: Component, context: MessageContext) -> MessageContext:
-    """Select the message that supplies the component, without changing its identifier."""
+def _validate_component_context(component: Component, context: MessageContext) -> None:
+    """Check whether an identifier is valid for the supplied message context."""
     if component.from_trailer:
         raise ValueError(f"Trailer components are not supported: {component}")
-    if component.from_request:
-        if isinstance(context, HTTPRequestContext):
+    if isinstance(context, HTTPRequestContext):
+        if component.from_request or component.name == "@status":
             raise ValueError(f"Invalid request component: {component}")
+    elif component.from_request and context.request is None:
+        raise ValueError(f"Originating request required for component: {component}")
+    elif component.is_derived and component.name != "@status" and not component.from_request:
+        raise ValueError(f"Request-derived component in response requires req: {component}")
+
+    _validate_structured_field_component(component)
+
+
+def _component_context(component: Component, context: MessageContext) -> MessageContext:
+    """Select the message that supplies the component, without changing its identifier."""
+    _validate_component_context(component, context)
+    if component.from_request and isinstance(context, HTTPResponseContext):
         request = context.request
-        if request is None:
-            raise ValueError(f"Originating request required for component: {component}")
+        assert request is not None
         _ = request.parsed_url
         return request
-    if isinstance(context, HTTPResponseContext) and component.is_derived and component.name != "@status":
-        raise ValueError(f"Request-derived component in response requires req: {component}")
     return context
 
 
@@ -37,9 +47,11 @@ def _component_available(
     context: MessageContext,
 ) -> bool:
     """Check component availability against the correct message context."""
-    context = _component_context(component, context)
     if component.name == "@status":
+        # Request signing treats an optional status as absent.
         return isinstance(context, HTTPResponseContext)
+
+    context = _component_context(component, context)
 
     if isinstance(context, HTTPRequestContext) and component.is_derived:
         return _request_derived_component_available(component, context)

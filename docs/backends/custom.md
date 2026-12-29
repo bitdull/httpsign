@@ -8,6 +8,14 @@ A provider exposes an `algorithm` string and `key_id` string, plus
 `sign(signature_base: bytes) -> bytes` and/or
 `verify(signature_base: bytes, signature: bytes) -> bool`.
 
+The key ID and algorithm must be Structured Field Strings (printable ASCII
+characters), and the algorithm must not be empty. Both `sign()` and
+`verify()` validate them before processing the message, for built-in and
+custom providers alike, even when the signature does not include `alg`. A
+non-string value raises `TypeError`; invalid characters or an empty algorithm
+raise `ValueError`. Neither value is normalised, and custom algorithm
+identifiers are not restricted to the built-in enum.
+
 The input is the complete unmodified RFC 9421 signature base. Providers are
 responsible for algorithm-specific hashing, other input preparation and the
 exact signature encoding. The signature is raw bytes, not Base64 text.

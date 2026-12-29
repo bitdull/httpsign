@@ -1,11 +1,11 @@
 [project]
 name = "httpsign"
-version = "0.1.0a2"
+version = "0.1.0b1"
 description = "HTTP Message Signatures (RFC 9421) for Python."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-classifiers = ["Development Status :: 3 - Alpha"]
+classifiers = ["Development Status :: 4 - Beta"]
 authors = [
     { name = "Neil Smith", email = "neil@nsmith.net" }
 ]

@@ -58,6 +58,14 @@ def _validate_key(
     expected_type = signing_type if signing else verification_type
     if not isinstance(key, expected_type):
         raise ValueError(f"{operation} key is incompatible with {algorithm}")
+    if isinstance(key, (rsa.RSAPrivateKey, rsa.RSAPublicKey)):
+        # PSS needs space for the SHA-512 digest, 64-byte salt and two
+        # overhead octets; its encoded message uses one fewer bit than n.
+        if algorithm == SignatureAlgorithm.RSA_PSS_SHA512 and (key.key_size + 6) // 8 < 130:
+            raise ValueError(f"{operation} RSA key is too small for {algorithm}")
+        # PKCS#1 v1.5 requires a 51-byte SHA-256 DigestInfo and 11 bytes of padding overhead.
+        if algorithm == SignatureAlgorithm.RSA_V1_5_SHA256 and (key.key_size + 7) // 8 < 62:
+            raise ValueError(f"{operation} RSA key is too small for {algorithm}")
     if isinstance(key, bytes) and not key:
         raise ValueError(f"HMAC {operation.lower()} requires a non-empty secret")
     if isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)) and not isinstance(

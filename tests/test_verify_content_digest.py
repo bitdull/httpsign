@@ -203,6 +203,7 @@ class TestVerifyContentDigest:
         header = digest_header({"sha-512": SHA512})
         for headers in (
             (HeaderField(header.name, f"{header.value}, {header.value}"),),
+            (HeaderField(header.name, f"{header.value},\r\n {header.value}"),),
             (header, header),
         ):
             with subtests.test(headers=headers):

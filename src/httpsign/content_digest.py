@@ -6,7 +6,6 @@ from http_sf.types import ParamsType as HttpSfParamsType
 
 from .algorithms import DigestAlgorithm
 from .hashing import _calculate_digest
-from .message import HeaderField
 
 
 class _ContentDigestFormatError(ValueError):
@@ -22,28 +21,26 @@ def _reject_duplicate_key(key: str, context: str) -> None:
 
 
 def _parse_content_digest(
-    headers: Sequence[HeaderField],
+    values: Sequence[str],
 ) -> dict[str, tuple[bytes, HttpSfParamsType]]:
-    """Parse and merge all Content-Digest fields, preserving member order."""
+    """Parse and merge normalised Content-Digest values, preserving member order."""
     header_digests: dict[str, tuple[bytes, HttpSfParamsType]] = {}
 
-    # Get any existing Content-Digest headers.
-    for header in headers:
-        if header.matches("Content-Digest"):
-            members = http_sf_parse(
-                header.value.encode("ascii"),
-                tltype="dictionary",
-                on_duplicate_key=_reject_duplicate_key,
-            )
-            if not isinstance(members, dict):
-                raise ValueError("Content-Digest must be a dictionary")
+    for value in values:
+        members = http_sf_parse(
+            value.encode("ascii"),
+            tltype="dictionary",
+            on_duplicate_key=_reject_duplicate_key,
+        )
+        if not isinstance(members, dict):
+            raise ValueError("Content-Digest must be a dictionary")
 
-            for algorithm, member in members.items():
-                if algorithm in header_digests:
-                    raise ValueError(f"Duplicate Content-Digest algorithm: {algorithm}")
-                if not isinstance(member, tuple) or not isinstance(member[0], bytes):
-                    raise ValueError(f"Content digest for {algorithm} must be a byte sequence")
-                header_digests[algorithm] = (member[0], member[1])
+        for algorithm, member in members.items():
+            if algorithm in header_digests:
+                raise ValueError(f"Duplicate Content-Digest algorithm: {algorithm}")
+            if not isinstance(member, tuple) or not isinstance(member[0], bytes):
+                raise ValueError(f"Content digest for {algorithm} must be a byte sequence")
+            header_digests[algorithm] = (member[0], member[1])
 
     return header_digests
 

@@ -78,3 +78,10 @@ is present and a cache supplied, it is checked; if either is absent, no
 nonce claim is performed. Deliberately removing this protection needs a
 separate application threat model. Timestamps alone do not stop replays
 within the permitted validity window.
+
+The same mechanism applies when verifying responses. A replay cache can detect
+repeated acceptance of a signature within its scope, but it cannot establish
+that a valid response belongs to a specific outstanding request. Require
+appropriate originating request components, including a unique request
+identifier where needed, to establish that association. See
+[Verifying HTTP responses](verification.md#verifying-http-responses).

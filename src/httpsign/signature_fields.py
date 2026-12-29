@@ -4,7 +4,7 @@ from http_sf import parse as http_sf_parse
 from http_sf.types import DictionaryType as HttpSfDictionaryType
 from http_sf.types import ParamsType as HttpSfParamsType
 
-from .message import HTTPRequest, HTTPResponse
+from .message_context import MessageContext
 
 
 @dataclass(frozen=True)
@@ -19,15 +19,35 @@ class SignatureParameters:
     tag: str | None = None
 
 
+def _validate_key_id(key_id: object) -> str:
+    """Validate the configured provider's key ID as a Structured Field String."""
+    if not isinstance(key_id, str):
+        raise TypeError("Key ID must be a string")
+    if any(not 32 <= ord(char) <= 126 for char in key_id):
+        raise ValueError("Key ID may only contain printable ASCII characters")
+    return key_id
+
+
+def _validate_algorithm(algorithm: object) -> str:
+    """Validate the configured provider's algorithm as a non-empty Structured Field String."""
+    if not isinstance(algorithm, str):
+        raise TypeError("Algorithm must be a string")
+    if not algorithm:
+        raise ValueError("Algorithm must not be empty")
+    if any(not 32 <= ord(char) <= 126 for char in algorithm):
+        raise ValueError("Algorithm may only contain printable ASCII characters")
+    return algorithm
+
+
 def _reject_duplicate_key(key: str, context: str) -> None:
     raise ValueError(f"Duplicate structured field key {key!r} in {context}")
 
 
 def _parse_dictionary_header(
-    message: HTTPRequest | HTTPResponse,
+    context: MessageContext,
     name: str,
 ) -> HttpSfDictionaryType:
-    values = [header.value for header in message.headers if header.matches(name)]
+    values = context.normalised_header_values(name)
     if not values:
         raise ValueError(f"Missing {name} header")
 
@@ -72,15 +92,15 @@ def _select_signature_input(
 
 
 def _parse_signature_fields(
-    message: HTTPRequest,
+    context: MessageContext,
     *,
     label: str | None,
 ) -> tuple[str, list[tuple[str, HttpSfParamsType]], HttpSfParamsType, bytes]:
     """Extract the selected signature, preserving component and parameter order."""
-    signature_inputs = _parse_dictionary_header(message, "Signature-Input")
+    signature_inputs = _parse_dictionary_header(context, "Signature-Input")
     label, components, parameters = _select_signature_input(signature_inputs, label)
 
-    signatures = _parse_dictionary_header(message, "Signature")
+    signatures = _parse_dictionary_header(context, "Signature")
     # RFC 9421, Section 4: both fields must contain the same labels.
     if signature_inputs.keys() != signatures.keys():
         raise ValueError("Signature and Signature-Input labels do not match")

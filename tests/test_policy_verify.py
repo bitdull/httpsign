@@ -149,3 +149,37 @@ class TestVerificationPolicy:
             **{name: (component,)},
             content_digest_algorithms=(DigestAlgorithm.SHA_256,),
         )
+
+    @pytest.mark.parametrize("name", ("required_components", "required_if_present"))
+    def test_unknown_structured_field_type_rejected(self, name):
+        component = Component("x-unregistered", (("sf", True),))
+        with pytest.raises(ValueError, match="Unknown Structured Field type"):
+            self.policy(**{name: (component,)})
+
+    @pytest.mark.parametrize("name", ("required_components", "required_if_present"))
+    @pytest.mark.parametrize(
+        "component",
+        (
+            Component("priority", (("sf", True),)),
+            Component("sf-date", (("sf", True),)),
+            Component("accept", (("sf", True),)),
+            Component("content-digest", (("sf", True),)),
+            Component("x-unregistered", (("sf", True), ("key", "item"))),
+            Component("x-unregistered", (("key", "item"),)),
+            Component("priority", (("key", "u"),)),
+            Component("priority", (("sf", True), ("key", "u"))),
+        ),
+    )
+    def test_supported_structured_field_components(self, name, component):
+        self.policy(**{name: (component,)})
+
+    @pytest.mark.parametrize("name", ("required_components", "required_if_present"))
+    @pytest.mark.parametrize("field", ("cache-status", "x-content-type-options"))
+    @pytest.mark.parametrize("strict", (False, True))
+    def test_key_requires_dictionary_field(self, name, field, strict):
+        parameters = (("key", "item"),)
+        if strict:
+            parameters += (("sf", True),)
+        component = Component(field, parameters)
+        with pytest.raises(ValueError, match="key requires a Dictionary Structured Field"):
+            self.policy(**{name: (component,)})

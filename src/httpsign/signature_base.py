@@ -9,6 +9,7 @@ from .component import Component
 from .content_digest import _ContentDigestFormatError
 from .message_components import _component_context, _request_query_parameter
 from .message_context import HTTPRequestContext, HTTPResponseContext, MessageContext
+from .structured_fields import _structured_field_type
 
 
 def _build_signature_base(
@@ -72,7 +73,8 @@ def _request_component_value(component: Component, context: HTTPRequestContext) 
             if url.hostname is None:
                 raise ValueError("Missing hostname in target URI")
             value = url.hostname.lower()
-            if ":" in value:
+            # IPvFuture literals can be bracketed without containing a colon.
+            if url.netloc.startswith("["):
                 value = f"[{value}]"
             if port is not None and port != {"http": 80, "https": 443}.get(url.scheme):
                 value += f":{port}"
@@ -111,25 +113,12 @@ def _header_component_value(component: Component, context: MessageContext) -> st
             # Serialise an Item or Inner List without its dictionary key.
             value = http_sf_ser([members[component.dictionary_key]])
         elif component.strict_serialisation:
-            # Digest and signature fields have defined dictionary types.
-            if component.name in {
-                "content-digest",
-                "repr-digest",
-                "want-content-digest",
-                "want-repr-digest",
-                "signature",
-                "signature-input",
-                "accept-signature",
-            }:
+            field_type = _structured_field_type(component.name)
+            if field_type in ("dictionary", "dict"):
                 value = http_sf_ser(context.header_dictionary(component.name))
             else:
-                # http_sf knows the types of additional registered/retrofit fields.
                 combined = ", ".join(context.normalised_header_values(component.name))
-                try:
-                    parsed = http_sf_parse(combined.encode("ascii"), name=component.name)
-                except KeyError as exc:
-                    raise ValueError(f"Unknown Structured Field type for {component.name!r}") from exc
-                value = http_sf_ser(parsed)
+                value = http_sf_ser(http_sf_parse(combined.encode("ascii"), tltype=field_type))
         else:
             value = ", ".join(context.normalised_header_values(component.name))
         if component.name == "content-digest":

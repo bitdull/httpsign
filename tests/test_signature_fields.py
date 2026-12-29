@@ -1,6 +1,7 @@
 import pytest
 
 from httpsign.message import HeaderField, HTTPRequest
+from httpsign.message_context import _create_message_context
 from httpsign.signature_fields import _parse_signature_fields
 
 
@@ -11,7 +12,7 @@ class TestSignatureFields:
             "https://example.com/",
             tuple(HeaderField(name, value) for name, value in headers),
         )
-        return _parse_signature_fields(message, label=label)
+        return _parse_signature_fields(_create_message_context(message), label=label)
 
     def test_preserves_component_and_parameter_order(self):
         label, components, parameters, signature = self.parse(
@@ -82,6 +83,7 @@ class TestSignatureFields:
         "values",
         (
             ("sig1=:YWJj:,sig1=:eHl6:",),
+            ("sig1=:YWJj:,\r\n sig1=:eHl6:",),
             ("sig1=:YWJj:", "sig1=:eHl6:"),
         ),
     )

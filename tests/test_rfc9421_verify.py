@@ -1,4 +1,4 @@
-"""Verify the published RFC 9421 Appendix B signatures without re-signing them.
+"""Verify the published RFC 9421 signatures without re-signing them.
 
 The example keys and wire-format fixtures are from
 https://www.rfc-editor.org/rfc/rfc9421.html#appendix-B.
@@ -17,11 +17,22 @@ from httpsign import VerificationResult, verify
 from httpsign.backends.crypto import CryptoVerifier
 from httpsign.component import Component
 from httpsign.exceptions import ContentDigestError, InvalidSignatureError, PolicyViolationError
-from httpsign.message import HeaderField, HTTPRequest
+from httpsign.message import HeaderField, HTTPRequest, HTTPResponse
 from httpsign.policy_verify import VerificationPolicy
 from httpsign.replay_cache import InMemoryReplayCache
 
 CREATED = 1618884473
+
+# RFC 9421, Appendix B.1.1.
+RSA_PUBLIC_KEY = b"""-----BEGIN RSA PUBLIC KEY-----
+MIIBCgKCAQEAhAKYdtoeoy8zcAcR874L8cnZxKzAGwd7v36APp7Pv6Q2jdsPBRrw
+WEBnez6d0UDKDwGbc6nxfEXAy5mbhgajzrw3MOEt8uA5txSKobBpKDeBLOsdJKFq
+MGmXCQvEG7YemcxDTRPxAleIAgYYRjTSd/QBwVW9OwNFhekro3RtlinV0a75jfZg
+kne/YiktSvLG34lw2zqXBDTC5NHROUqGTlML4PlNZS5Ri2U4aCNx2rUPRcKIlE0P
+uKxI4T+HIaFpv8+rdV6eUgOrB2xeI1dSFFn/nnv5OoZJEIB+VmuKn3DCUcCZSFlQ
+PSXSfBDiUGhwOw76WuSSsf1D4b/vLoJ10wIDAQAB
+-----END RSA PUBLIC KEY-----
+"""
 
 # RFC 9421, Appendix B.1.2.
 RSA_PSS_PUBLIC_KEY = b"""-----BEGIN PUBLIC KEY-----
@@ -69,19 +80,32 @@ TEST_REQUEST = HTTPRequest(
 )
 
 
-def _with_signature(
-    request: HTTPRequest,
+def _with_signature[MessageT: (HTTPRequest, HTTPResponse)](
+    message: MessageT,
     label: str,
     signature_input: str,
     signature: str,
-) -> HTTPRequest:
+) -> MessageT:
     return replace(
-        request,
+        message,
         headers=(
-            *request.headers,
+            *message.headers,
             HeaderField("Signature-Input", f"{label}={signature_input}"),
             HeaderField("Signature", f"{label}=:{signature}:"),
         ),
+    )
+
+
+def _section_24_signed_request() -> HTTPRequest:
+    return _with_signature(
+        TEST_REQUEST,
+        "sig1",
+        '("@method" "@authority" "@path" "@query" "content-digest" "content-type" "content-length")'
+        ';created=1618884475;keyid="test-key-rsa-pss"',
+        "e8UJ5wMiRaonlth5ERtE8GIiEH7Akcr493nQ07VPNo6y3qvjdKt0fo8VHO8xXDjmtYoatGYBGJVlMfIp06eVMEy"
+        "NW2I4vN7XDAz7m5v1108vGzaDljrd0H8+SJ28g7bzn6h2xeL/8q+qUwahWA/JmC8aOC9iVnwbOKCc0WSrLgWQwTY6VL"
+        "p42Qt7jjhYT5W7/wCvfK9A1VmHH1lJXsV873Z6hpxesd50PSmO+xaNeYvDLvVdZlhtw5PCtUYzKjHqwmaQ6DEuM8udR"
+        "jYsoNqp2xZKcuCO1nKc0V3RjpqMZLuuyVbHDAbCzr0pg2d2VM/OC33JAU7meEjjaNz+d7LWPg==",
     )
 
 
@@ -104,6 +128,11 @@ class TestRFC9421Verify:
             load_pem_public_key(RSA_PSS_PUBLIC_KEY),
             algorithm="rsa-pss-sha512",
             key_id="test-key-rsa-pss",
+        )
+        cls.rsa_pkcs1 = CryptoVerifier(
+            load_pem_public_key(RSA_PUBLIC_KEY),
+            algorithm="rsa-v1_5-sha256",
+            key_id="test-key-rsa",
         )
         cls.ecdsa = CryptoVerifier(
             load_pem_public_key(ECDSA_PUBLIC_KEY),
@@ -226,21 +255,121 @@ class TestRFC9421Verify:
             )
 
     def test_b24_ecdsa_response_signature(self):
-        # Response verification is not implemented, but the published
-        # signature base can be verified directly by the crypto backend.
-        base = (
-            b'"@status": 200\n'
-            b'"content-type": application/json\n'
-            b'"content-digest": sha-512=:mEWXIS7MaLRuGgxOBdODa3xqM1XdEvxoYhvlCFJ4'
-            b"1QJgJc4GTsPp29l5oGX69wWdXymyU0rjJuahq4l5aGgfLQ==:\n"
-            b'"content-length": 23\n'
-            b'"@signature-params": ("@status" "content-type" "content-digest" '
-            b'"content-length");created=1618884473;keyid="test-key-ecc-p256"'
+        response = HTTPResponse(
+            200,
+            (
+                HeaderField("Date", "Tue, 20 Apr 2021 02:07:56 GMT"),
+                HeaderField("Content-Type", "application/json"),
+                HeaderField("Content-Length", "23"),
+                HeaderField(
+                    "Content-Digest",
+                    "sha-512=:mEWXIS7MaLRuGgxOBdODa3xqM1XdEvxoYhvlCFJ41QJgJc4GTsPp29l5oGX69wWdXymyU0rjJuahq4l5aGgfLQ==:",
+                ),
+            ),
+            b'{"message": "good dog"}',
         )
-        signature = b64decode(
-            "wNmSUAhwb5LxtOtOpNa6W5xj067m5hFrj0XQ4fvpaCLx0NKocgPquLgyahnzDnDAUy5eCdlYUEkLIj+32oiasw=="
+        signed = _with_signature(
+            response,
+            "sig-b24",
+            '("@status" "content-type" "content-digest" "content-length");created=1618884473;keyid="test-key-ecc-p256"',
+            "wNmSUAhwb5LxtOtOpNa6W5xj067m5hFrj0XQ4fvpaCLx0NKocgPquLgyahnzDnDAUy5eCdlYUEkLIj+32oiasw==",
         )
-        assert self.ecdsa.verify(base, signature) is True
+        policy = _example_policy(
+            Component("@status"), Component("content-type"), Component("content-digest"), Component("content-length")
+        )
+        result = verify(signed, self.ecdsa, policy=policy, label="sig-b24", replay_cache=None)
+        assert result.components[Component("@status")] == "200"
+
+        with pytest.raises(InvalidSignatureError):
+            verify(replace(signed, status_code=201), self.ecdsa, policy=policy, label="sig-b24", replay_cache=None)
+        with pytest.raises(ContentDigestError):
+            verify(replace(signed, body=b"tampered"), self.ecdsa, policy=policy, label="sig-b24", replay_cache=None)
+
+    def test_section_24_original_signed_request(self, monkeypatch):
+        monkeypatch.setattr("httpsign.verification.time", lambda: 1618884475)
+        policy = _example_policy(
+            Component("@method"),
+            Component("@authority"),
+            Component("@path"),
+            Component("@query"),
+            Component("content-digest"),
+            Component("content-type"),
+            Component("content-length"),
+        )
+        request = _section_24_signed_request()
+
+        result = verify(request, self.rsa, policy=policy, label="sig1", replay_cache=None)
+
+        assert result.components[Component("@method")] == "POST"
+        assert result.components[Component("@query")] == "?param=Value&Pet=dog"
+
+    @pytest.mark.parametrize("signed_request", (False, True))
+    def test_section_24_related_request_components(self, monkeypatch, signed_request):
+        monkeypatch.setattr("httpsign.verification.time", lambda: 1618884479)
+        req = (("req", True),)
+        components = (
+            Component("@status"),
+            Component("content-digest"),
+            Component("content-type"),
+            Component("@authority", req),
+            Component("@method", req),
+            Component("@path", req),
+        )
+        request = TEST_REQUEST
+        if signed_request:
+            # Preserve the original request's own signature fields, but verify
+            # only the selected response signature using the server's key.
+            request = _section_24_signed_request()
+            components += (
+                Component("@query", req),
+                Component("content-digest", req),
+                Component("content-type", req),
+                Component("content-length", req),
+            )
+            params = (
+                '("@status" "content-digest" "content-type" "@authority";req "@method";req "@path";req "@query";req '
+                '"content-digest";req "content-type";req "content-length";req)'
+                ';created=1618884479;keyid="test-key-ecc-p256"'
+            )
+            signature = "C73J41GVKc+TYXbSobvZf0CmNcptRiWN+NY1Or0A36ISg6ymdRN6ZgR2QfrtopFNzqAyv+CeWrMsNbcV2Ojsgg=="
+        else:
+            components += (Component("content-digest", req),)
+            params = (
+                '("@status" "content-digest" "content-type" "@authority";req "@method";req "@path";req "content-digest";req)'
+                ';created=1618884479;keyid="test-key-ecc-p256"'
+            )
+            signature = "dMT/A/76ehrdBTD/2Xx8QuKV6FoyzEP/I9hdzKN8LQJLNgzU4W767HK05rx1i8meNQQgQPgQp8wq2ive3tV5Ag=="
+
+        response = HTTPResponse(
+            503,
+            (
+                HeaderField("Date", "Tue, 20 Apr 2021 02:07:56 GMT"),
+                HeaderField("Content-Type", "application/json"),
+                HeaderField("Content-Length", "62"),
+                HeaderField(
+                    "Content-Digest",
+                    "sha-512=:0Y6iCBzGg5rZtoXS95Ijz03mslf6KAMCloESHObfwnHJDbkkWWQz6PhhU9kxsTbARtY2PTBOzq24uJFpHsMuAg==:",
+                ),
+            ),
+            b'{"busy": true, "message": "Your call is very important to us"}',
+            request,
+        )
+        signed = _with_signature(response, "reqres", params, signature)
+        policy = _example_policy(*components)
+
+        result = verify(signed, self.ecdsa, policy=policy, label="reqres", replay_cache=None)
+        assert result.components[Component("@status")] == "503"
+        assert result.components[Component("@method", req)] == "POST"
+        assert result.components[Component("content-digest", req)] != result.components[Component("content-digest")]
+
+        with pytest.raises(ContentDigestError):
+            verify(
+                replace(signed, request=replace(request, body=b"tampered")),
+                self.ecdsa,
+                policy=policy,
+                label="reqres",
+                replay_cache=None,
+            )
 
     def test_b25_hmac_request(self):
         params = '("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret"'
@@ -292,6 +421,66 @@ class TestRFC9421Verify:
             ),
             VerificationResult,
         )
+
+    def test_section_42_multiple_signatures(self, monkeypatch):
+        monkeypatch.setattr("httpsign.verification.time", lambda: 1618884480)
+        client_components = (
+            Component("@method"),
+            Component("@authority"),
+            Component("@path"),
+            Component("content-digest"),
+            Component("content-type"),
+            Component("content-length"),
+        )
+        client_policy = _example_policy(*client_components)
+        client_params = (
+            '("@method" "@authority" "@path" "content-digest" "content-type" "content-length")'
+            ';created=1618884475;keyid="test-key-ecc-p256"'
+        )
+        client_signature = "X5spyd6CFnAG5QnDyHfqoSNICd+BUP4LYMz2Q0JXlb//4Ijpzp+kve2w4NIyqeAuM7jTDX+sNalzA8ESSaHD3A=="
+        client = _with_signature(TEST_REQUEST, "sig1", client_params, client_signature)
+        result = verify(client, self.ecdsa, policy=client_policy, label="sig1", replay_cache=None)
+        assert result.components[Component("@authority")] == "example.com"
+
+        # The proxy changes the authority and adds Forwarded, retaining sig1
+        # and applying proxy_sig as a separate signature.
+        proxy_params = (
+            '("@method" "@authority" "@path" "content-digest" "content-type" "content-length" "forwarded")'
+            ';created=1618884480;keyid="test-key-rsa";alg="rsa-v1_5-sha256";expires=1618884540'
+        )
+        proxy_signature = (
+            "S6ZzPXSdAMOPjN/6KXfXWNO/f7V6cHm7BXYUh3YD/fRad4BCaRZxP+JH+8XY1I6+8Cy"
+            "+CM5g92iHgxtRPz+MjniOaYmdkDcnL9cCpXJleXsOckpURl49GwiyUpZ10KHgOEe11s"
+            "x3G2gxI8S0jnxQB+Pu68U9vVcasqOWAEObtNKKZd8tSFu7LB5YAv0RAGhB8tmpv7sFn"
+            "Im9y+7X5kXQfi8NMaZaA8i2ZHwpBdg7a6CMfwnnrtflzvZdXAsD3LH2TwevU+/PBPv0"
+            "B6NMNk93wUs/vfJvye+YuI87HU38lZHowtznbLVdp770I6VHR6WfgS9ddzirrswsE1w"
+            "5o0LV/g=="
+        )
+        forwarded = "for=192.0.2.123;host=example.com;proto=https"
+        proxied = replace(
+            TEST_REQUEST,
+            url="https://origin.host.internal.example/foo?param=Value&Pet=dog",
+            headers=(
+                HeaderField("Host", "origin.host.internal.example"),
+                HeaderField("Date", "Tue, 20 Apr 2021 02:07:56 GMT"),
+                *(h for h in TEST_REQUEST.headers if not h.matches("Host") and not h.matches("Date")),
+                HeaderField("Forwarded", forwarded),
+                HeaderField("Signature-Input", f"sig1={client_params}, proxy_sig={proxy_params}"),
+                HeaderField("Signature", f"sig1=:{client_signature}:, proxy_sig=:{proxy_signature}:"),
+            ),
+        )
+        proxy_policy = replace(
+            _example_policy(*client_components, Component("forwarded")),
+            require_expires=True,
+            require_alg=True,
+        )
+        result = verify(proxied, self.rsa_pkcs1, policy=proxy_policy, label="proxy_sig", replay_cache=None)
+
+        assert result.label == "proxy_sig"
+        assert result.components[Component("@authority")] == "origin.host.internal.example"
+        assert result.components[Component("forwarded")] == forwarded
+        with pytest.raises(InvalidSignatureError):
+            verify(proxied, self.ecdsa, policy=client_policy, label="sig1", replay_cache=None)
 
     def test_b3_tls_terminating_proxy(self):
         client_cert = (

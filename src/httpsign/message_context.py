@@ -61,7 +61,7 @@ class HTTPMessageContext[MessageT: (HTTPRequest, HTTPResponse)]:
     @cached_property
     def content_digests(self) -> dict[str, tuple[bytes, HttpSfParamsType]]:
         """Parse declared Content-Digest fields without validating the body."""
-        return _parse_content_digest(self.headers)
+        return _parse_content_digest(self.normalised_header_values("Content-Digest"))
 
 
 class HTTPRequestContext(HTTPMessageContext[HTTPRequest]):
@@ -108,6 +108,12 @@ class HTTPResponseContext(HTTPMessageContext[HTTPResponse]):
 
 
 type MessageContext = HTTPRequestContext | HTTPResponseContext
+
+
+def _create_message_context(message: HTTPRequest | HTTPResponse) -> MessageContext:
+    if isinstance(message, HTTPRequest):
+        return HTTPRequestContext(message)
+    return HTTPResponseContext(message)
 
 
 def _normalise_header_value(value: str) -> str:

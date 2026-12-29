@@ -1,6 +1,6 @@
 # Exceptions
 
-## Request rejection
+## Message rejection
 
 ```{eval-rst}
 .. autoexception:: httpsign.VerificationError

@@ -41,7 +41,7 @@ class TestVerifyComponent:
             require_nonce=False,
             require_keyid=False,
         )
-        verifier = Mock()
+        verifier = Mock(key_id="test-key", algorithm="ed25519")
         verifier.verify.return_value = True
         if error is None:
             assert isinstance(verify(message, verifier, replay_cache=None, policy=policy), VerificationResult)

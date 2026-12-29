@@ -51,11 +51,13 @@ See [Content digests](content-digests.md).
 `HTTPResponse` includes `status_code`, ordered headers, an optional body
 and an optional originating request. Supply a valid three-digit HTTP status
 code (100–599) and the actual response content. The response is immutable
-in the same way as a request. Supply the original request when the signing
-policy covers components with the `req` parameter.
+in the same way as a request. Supply the original request when signing or
+verifying components with the `req` parameter, retaining its actual final
+headers and body when its Content-Digest is covered during verification.
 
-Responses can be signed using `sign()`; verifying responses currently raises
-`NotImplementedError`. See [Signing HTTP messages](signing.md).
+Responses use the same `sign()` and `verify()` functions as requests.
+See [Signing HTTP messages](signing.md) and
+[Verifying HTTP messages](verification.md).
 
 ## Logging
 

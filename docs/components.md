@@ -61,7 +61,7 @@ with the `req` parameter.
 | `key` | Select a dictionary member by its valid Structured Field key. |
 | `bs` | Wrap normalised individual field values as byte sequences. |
 | `tr` | HTTP trailer field (not supported). |
-| `req` | Select a component from the originating request when signing a response. |
+| `req` | Select a component from the originating request when signing or verifying a response. |
 | `name` | Canonically encoded query parameter name required for `@query-param`. |
 
 The boolean parameters are passed as boolean values in the parameter tuples.
@@ -92,14 +92,28 @@ boundaries already lost by the HTTP framework or an intermediary. It also
 does not make invalid field repetitions valid.
 
 Use structured field parameters only for fields with the appropriate
-representation. The library does not attempt to infer application-specific
-equivalence between distinct paths, query encodings or arbitrary header values.
+representation. Whole-field strict serialisation (`sf` without `key`) is
+supported only for known field types: the explicitly recognised digest and
+signature fields and those recognised by `http_sf`. Policies using `sf` with
+an unknown field type are rejected at construction. A received signature
+covering such a field cannot be verified, even if that field is not required
+by the policy. Custom Structured Field types cannot currently be configured.
+
+The `key` parameter identifies a Dictionary field and can be used with
+custom Dictionary fields whose type is not known to HTTPSign. It cannot
+override a known List or Item type, even when the field's value could also
+be parsed as a Dictionary. Such components are rejected in configured
+policies and received signatures, whether or not `sf` is also present.
+
+The library does not attempt to infer
+application-specific equivalence between distinct paths, query encodings or
+arbitrary header values.
 
 
 ## Related request components
 
-For response signing, set `HTTPResponse.request` to the original
-`HTTPRequest`. For example:
+For response signing and verification, set `HTTPResponse.request` to the
+original `HTTPRequest`. For example:
 
 ```python
 method = Component("@method", (("req", True),))
@@ -109,6 +123,11 @@ response_digest = Component("content-digest")
 
 The two digest components refer to separate messages, even though their
 field names are the same. Other component parameters work as usual with
-`req`. Missing required request components cause signing to fail, and a
-policy containing any `req` component requires an originating request.
-The original request is not modified.
+`req`. Missing required or covered request components cause signing or
+verification to fail. A policy or received signature using `req` requires
+the original request, even when determining availability for conditional
+coverage. The verifier never falls back to identically named response
+components. The original request is not modified.
+
+During verification, covered request digests are independently checked
+against the request content. See [Content digests](content-digests.md).

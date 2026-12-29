@@ -13,16 +13,11 @@ from .content_digest import _validate_content_digest
 from .hashing import _calculate_digest
 from .message import HeaderField, HeaderFields, HTTPRequest, HTTPResponse
 from .message_components import _component_available
-from .message_context import HTTPRequestContext, HTTPResponseContext, MessageContext
+from .message_context import HTTPRequestContext, _create_message_context
 from .policy_sign import SigningPolicy
 from .signature_base import _build_signature_base
+from .signature_fields import _validate_algorithm, _validate_key_id
 from .signer import Signer
-
-
-def _create_message_context(message: HTTPRequest | HTTPResponse) -> MessageContext:
-    if isinstance(message, HTTPRequest):
-        return HTTPRequestContext(message)
-    return HTTPResponseContext(message)
 
 
 def sign(
@@ -44,6 +39,9 @@ def sign(
 
     if policy is not None and not isinstance(policy, SigningPolicy):
         raise TypeError("Invalid signing policy")
+
+    key_id = _validate_key_id(signer.key_id)
+    signature_algorithm = _validate_algorithm(signer.algorithm)
 
     context = _create_message_context(message)
 
@@ -118,11 +116,11 @@ def sign(
 
     signature_parameters: HttpSfParamsType = {
         "created": created,
-        "keyid": signer.key_id,
+        "keyid": key_id,
     }
 
     if policy.include_alg:
-        signature_parameters["alg"] = signer.algorithm
+        signature_parameters["alg"] = signature_algorithm
 
     if policy.lifetime is not None:
         signature_parameters["expires"] = created + policy.lifetime

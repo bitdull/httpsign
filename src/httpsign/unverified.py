@@ -1,5 +1,6 @@
 from .constants import DEFAULT_SIGNATURE_LABEL
 from .message import HTTPRequest, HTTPResponse
+from .message_context import _create_message_context
 from .signature_fields import (
     SignatureParameters,
     _parse_dictionary_header,
@@ -29,7 +30,7 @@ def get_unverified_parameters(
     if label is not None and not isinstance(label, str):
         raise TypeError("label must be a string or None")
 
-    signatures = _parse_dictionary_header(message, "Signature-Input")
+    signatures = _parse_dictionary_header(_create_message_context(message), "Signature-Input")
     _, _, parameters = _select_signature_input(signatures, label)
 
     return _parse_signature_parameters(parameters)

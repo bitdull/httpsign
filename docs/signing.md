@@ -23,8 +23,8 @@ It does not modify the message and does not return a new message object.
 
 ## What signing does
 
-1. Validate the request URI or response status and check that the message is
-   not already signed.
+1. Validate the provider's key ID and algorithm, the request URI or response
+   status and check that the message is not already signed.
 2. Validate existing supported content digests and generate missing configured
    digests for the outgoing message.
 3. Select required and available optional components in policy order.
@@ -56,8 +56,7 @@ is set; `alg` and `tag` are controlled by the policy.
 Sign after preparing the message; use the returned headers, identical request
 method and target URI or response status, and the exact body bytes (including
 any applied content encoding). Changes to covered components invalidate
-verification. Automatic
-redirects, retries or changes by intermediaries may require preparing and
+verification. Automatic redirects, retries or changes by intermediaries may require preparing and
 signing a fresh request.
 
 Messages already containing either signature field are rejected. Remove stale
@@ -88,38 +87,26 @@ headers = sign(response, signer)
 Use the returned headers when sending the response. The default covers
 `@status`, `content-digest`, and the content type and encoding if present.
 
+(covering-the-originating-request)=
 ### Covering the originating request
 
 A response signature can also bind selected components of the request that
 triggered it, as defined in RFC 9421 Section 2.4. Supply the original request
-and an explicit policy:
+and an explicit policy. In this example, `original_request` is the actual
+received request, which already includes a Content-Digest and a unique
+X-Request-Id supplied by the client. `server_signer` is Bob's configured
+signer.
 
-```python
-from dataclasses import replace
-
-from httpsign import Component, SigningPolicy
-
-response = replace(response, request=request)
-default = SigningPolicy.default_response_v1()
-policy = replace(
-    default,
-    required_components=(
-        *default.required_components,
-        Component("@method", (("req", True),)),
-        Component("@scheme", (("req", True),)),
-        Component("@authority", (("req", True),)),
-        Component("@path", (("req", True),)),
-        Component("@query", (("req", True),)),
-    ),
-)
-
-headers = sign(response, signer, policy=policy)
+```{literalinclude} examples/response_binding.py
+:language: python
+:start-after: Response signing
+:end-before: Response verification
 ```
 
-This binds the status and content of the response to the request method and
-target. It does not distinguish two requests with identical covered
-components. For per-request binding, consider covering a unique
-application request identifier from the original request.
+This binds the status and content of the response to the request method,
+target URI, declared digest and request identifier. The unique identifier
+allows the client to distinguish otherwise identical requests. Use the same
+required request components in the verification policy.
 
 If covering `content-digest;req`, the request must already contain that
 field. Signing covers the declared digest without checking the request body,
@@ -132,4 +119,5 @@ Signature-Input fields.
 
 Response signature creation does not verify or authenticate the originating
 request; that remains the application's responsibility.
-Response verification with `httpsign.verify()` is not yet supported.
+See [Verifying HTTP responses](verification.md#verifying-http-responses)
+for the corresponding verification workflow and original request retention requirements.

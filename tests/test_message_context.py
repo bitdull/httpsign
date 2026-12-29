@@ -136,7 +136,7 @@ def test_content_digests_are_lazy_and_cached():
         digests = context.content_digests
         assert digests == {"sha-256": (b"abc", {}), "sha-512": (b"xyz", {})}
         assert context.content_digests is digests
-        parser.assert_called_once_with(message.headers)
+        parser.assert_called_once_with(("sha-256=:YWJj:", "sha-512=:eHl6:"))
 
 
 def test_sign_does_not_modify_original_context_content_digests():

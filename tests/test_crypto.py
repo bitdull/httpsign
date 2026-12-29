@@ -105,7 +105,7 @@ class TestCryptoSigner:
 
     @patch("httpsign.signing.time.time", return_value=1618884473)
     def test_rfc9421_b26_ed25519(self, _time):
-        # Public test key from Appendix B.1.4.
+        # Published test key from Appendix B.1.4.
         key = ed25519.Ed25519PrivateKey.from_private_bytes(
             b64decode("n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU=", altchars=b"-_")
         )
@@ -114,8 +114,13 @@ class TestCryptoSigner:
             "POST",
             "https://example.com/foo?param=Value&Pet=dog",
             (
+                HeaderField("Host", "example.com"),
                 HeaderField("Date", "Tue, 20 Apr 2021 02:07:55 GMT"),
                 HeaderField("Content-Type", "application/json"),
+                HeaderField(
+                    "Content-Digest",
+                    "sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:",
+                ),
                 HeaderField("Content-Length", "18"),
             ),
             b'{"hello": "world"}',
@@ -135,6 +140,11 @@ class TestCryptoSigner:
 
         headers = sign(message, signer, policy=policy, label="sig-b26")
 
+        assert headers[-2] == HeaderField(
+            "Signature-Input",
+            'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length")'
+            ';created=1618884473;keyid="test-key-ed25519"',
+        )
         assert headers[-1] == HeaderField(
             "Signature",
             "sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:",
@@ -335,3 +345,26 @@ class TestCryptoVerifier:
         assert isinstance(verify(signed, verifier, replay_cache=cache), VerificationResult)
         with pytest.raises(ReplayDetectedError):
             verify(signed, verifier, replay_cache=cache)
+
+
+@pytest.mark.parametrize("signing", (True, False))
+def test_rsa_pss_rejects_incompatible_key_size(signing):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    constructor, key = (CryptoSigner, private_key) if signing else (CryptoVerifier, private_key.public_key())
+    with pytest.raises(ValueError, match="RSA key is too small for rsa-pss-sha512"):
+        constructor(key, algorithm=SignatureAlgorithm.RSA_PSS_SHA512, key_id="rsa")
+
+
+def test_rsa_v1_5_accepts_compatible_1024_bit_key():
+    # Compatibility is separate from the application's security requirements.
+    key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    signer = CryptoSigner(key, algorithm=SignatureAlgorithm.RSA_V1_5_SHA256, key_id="rsa")
+    verifier = CryptoVerifier(key.public_key(), algorithm=SignatureAlgorithm.RSA_V1_5_SHA256, key_id="rsa")
+    assert verifier.verify(b"signature base", signer.sign(b"signature base"))
+
+
+def test_rsa_v1_5_rejects_incompatible_key_size():
+    # cryptography accepts imported RSA public keys smaller than it can generate.
+    key = rsa.RSAPublicNumbers(65537, (1 << 480) - 1).public_key()
+    with pytest.raises(ValueError, match="RSA key is too small for rsa-v1_5-sha256"):
+        CryptoVerifier(key, algorithm=SignatureAlgorithm.RSA_V1_5_SHA256, key_id="rsa")

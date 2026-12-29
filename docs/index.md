@@ -2,12 +2,12 @@
 
 **HTTP Message Signatures (RFC 9421) for Python.**
 
-Sign HTTP requests and responses, and verify HTTP requests, independently of
+Sign and verify HTTP requests and responses, independently of
 your HTTP client, web framework or cryptographic provider. Use local keys, AWS KMS or your own implementation
 of the signing and verification protocols.
 
 ```{warning}
-httpsign `0.1.0a2` is an alpha release. The public API may change, and the library is
+httpsign `0.1.0b1` is a beta release. The public API may change, and the library is
 not yet suitable for production use.
 ```
 

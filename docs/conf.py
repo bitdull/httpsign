@@ -27,6 +27,7 @@ html_baseurl = "https://docs.bitdull.org/httpsign/"
 html_title = f"{project} {release}"
 autodoc_member_order = "bysource"
 autodoc_typehints = "signature"
+doctest_path = [str(Path(__file__).resolve().parent / "examples")]
 
 
 def _write_sitemap(app, exception):

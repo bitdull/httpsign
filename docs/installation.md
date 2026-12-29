@@ -12,9 +12,9 @@ implementations.
 | AWS KMS | `pip install 'httpsign[aws]'` | `uv add 'httpsign[aws]'` |
 | Both | `pip install 'httpsign[crypto,aws]'` | `uv add 'httpsign[crypto,aws]'` |
 
-For an alpha version, add `--pre` to the pip command if necessary, or
-`--prerelease allow` to the UV command. You can also pin this alpha release explicitly with
-`pip install 'httpsign==0.1.0a2'` or `uv add 'httpsign==0.1.0a2'`.
+For a pre-release, add `--pre` to the pip command if necessary, or
+`--prerelease allow` to the UV command. You can also pin this beta release explicitly with
+`pip install 'httpsign==0.1.0b1'` or `uv add 'httpsign==0.1.0b1'`.
 
 The core library supplies the HTTP signature construction, parsing, policies,
 content digests and replay-cache interfaces. The optional `crypto` extra uses

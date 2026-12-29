@@ -25,11 +25,23 @@ only those permitted members are validated. A covered Content-Digest must
 provide at least one algorithm accepted by the verification policy. An
 unsigned digest is not proof of integrity.
 
-For response signatures covering `content-digest;req`, the declared request
-digest is covered without revalidating the request body. Digest validation,
-generation and consolidation during signing apply only to the outgoing
-response, not the original request. Validating the original request body
-remains the application's responsibility.
+During response signing, `content-digest;req` covers the declared request
+digest without revalidating the request body. Digest validation, generation
+and consolidation during signing apply only to the outgoing response, not the
+original request.
+
+During response verification, the library checks covered response digests
+against response content and covered request digests (`content-digest;req`)
+against the original request content, independently. Each message with a
+covered digest must have at least one covered, permitted algorithm, and all
+such digests must match its own content. An accepted digest on one message
+cannot compensate for missing or invalid coverage on the other.
+
+Retain the actual request body when the response signature covers its digest.
+`None` means empty content, not an unavailable body. If only the request
+digest is covered by a custom policy, the response body is not authenticated.
+A response signature does not independently verify the request's own
+signature.
 
 ## Unsupported digest algorithms
 
@@ -81,6 +93,8 @@ not supported. The caller must send all the hashed bytes and ensure the body
 does not change between hashing and transport.
 
 Hash the actual content bytes after content encoding on the sender and
-before content decoding on the receiver. Do not reserialise JSON or another
+before content decoding on the receiver. This includes empty response content,
+such as a response to HEAD; representation metadata such as Content-Length
+does not supply content bytes. Do not reserialise JSON or another
 body format and assume it produces the same bytes. HTTP transfer framing is
 not application content.

@@ -40,13 +40,15 @@ HTTP Message Signatures algorithm, not DER.
 For asymmetric algorithms, the signer consumes a private key and
 the verifier consumes a public key. With HMAC they both require the same
 secret; a verifier with the secret can also produce signatures.
-Generate high-entropy secrets using a secure random source and keep them
-out of the source repository.
+Use RSA keys of at least 2048 bits and generate high-entropy HMAC secrets
+(e.g. 32 random bytes for HMAC-SHA256) using a secure random source. Keep
+secrets out of the source repository.
 
 ## Failure behaviour
 
-The backend constructors reject incompatible key types, curves, ML-DSA
-variants and empty HMAC secrets. Backend verification returns `False` for an
+The backend constructors reject incompatible key types, RSA key sizes,
+curves, ML-DSA variants and empty HMAC secrets. The RSA size check ensures
+compatibility with the selected algorithm, not a minimum security strength. Backend verification returns `False` for an
 invalid signature and raises for operational failures. The top-level `verify()`
 converts invalid signature results to `InvalidSignatureError` and performs
 the remaining HTTP-level checks. Do not call the backend directly as a

@@ -253,6 +253,61 @@ class TestRFC9421:
         assert headers[-1] == HeaderField("Signature", "sig-b25=:pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8=:")
 
     @patch("httpsign.signing.time.time", return_value=1618884473)
+    def test_b3_tls_terminating_proxy(self, _time):
+        # RFC 9421, Appendix B.3: the proxy signs the forwarded request.
+        client_cert = (
+            ":MIIBqDCCAU6gAwIBAgIBBzAKBggqhkjOPQQDAjA6MRswGQYDVQQKD"
+            "BJMZXQncyBBdXRoZW50aWNhdGUxGzAZBgNVBAMMEkxBIEludGVybWVkaWF0ZSBDQT"
+            "AeFw0yMDAxMTQyMjU1MzNaFw0yMTAxMjMyMjU1MzNaMA0xCzAJBgNVBAMMAkJDMFk"
+            "wEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8YnXXfaUgmnMtOXU/IncWalRhebrXmck"
+            "C8vdgJ1p5Be5F/3YC8OthxM4+k1M6aEAEFcGzkJiNy6J84y7uzo9M6NyMHAwCQYDV"
+            "R0TBAIwADAfBgNVHSMEGDAWgBRm3WjLa38lbEYCuiCPct0ZaSED2DAOBgNVHQ8BAf"
+            "8EBAMCBsAwEwYDVR0lBAwwCgYIKwYBBQUHAwIwHQYDVR0RAQH/BBMwEYEPYmRjQGV"
+            "4YW1wbGUuY29tMAoGCCqGSM49BAMCA0gAMEUCIBHda/r1vaL6G3VliL4/Di6YK0Q6"
+            "bMjeSkC3dFCOOB8TAiEAx/kHSB4urmiZ0NX5r5XarmPk0wmuydBVoU4hBVZ1yhk=:"
+        )
+        request = HTTPRequest(
+            "POST",
+            "https://service.internal.example/foo?param=Value&Pet=dog",
+            (
+                HeaderField("Host", "service.internal.example"),
+                HeaderField("Date", "Tue, 20 Apr 2021 02:07:55 GMT"),
+                HeaderField("Content-Type", "application/json"),
+                HeaderField("Content-Length", "18"),
+                HeaderField("Client-Cert", client_cert),
+            ),
+            b'{"hello": "world"}',
+        )
+        signer = Mock(algorithm="ecdsa-p256-sha256", key_id="test-key-ecc-p256")
+        signer.sign.return_value = b"test signature"
+        policy = SigningPolicy(
+            required_components=(
+                Component("@path"),
+                Component("@query"),
+                Component("@method"),
+                Component("@authority"),
+                Component("client-cert"),
+            ),
+            require_nonce=False,
+            include_alg=False,
+        )
+        params = '("@path" "@query" "@method" "@authority" "client-cert");created=1618884473;keyid="test-key-ecc-p256"'
+        expected_base = (
+            '"@path": /foo\n'
+            '"@query": ?param=Value&Pet=dog\n'
+            '"@method": POST\n'
+            '"@authority": service.internal.example\n'
+            f'"client-cert": {client_cert}\n'
+            f'"@signature-params": {params}'
+        ).encode("ascii")
+
+        headers = sign(request, signer, policy=policy, label="ttrp")
+
+        # ECDSA is non-deterministic: compare the exact base and signature input.
+        signer.sign.assert_called_once_with(expected_base)
+        assert headers[-2] == HeaderField("Signature-Input", f"ttrp={params}")
+
+    @patch("httpsign.signing.time.time", return_value=1618884473)
     def test_b4_message_transformations(self, _time, subtests):
         signer = Mock(algorithm="ed25519", key_id="test-key-ed25519")
         signer.sign.return_value = b"test signature"

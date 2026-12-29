@@ -19,7 +19,7 @@ class TestSign:
         (HTTPRequest("GET", "https://example.com/", ()), HTTPResponse(200, ())),
     )
     def test_invalid_policy_type_rejected(self, message):
-        signer = Mock()
+        signer = Mock(key_id="test-key", algorithm="ed25519")
         with pytest.raises(TypeError, match="Invalid signing policy"):
             sign(message, signer, policy=object())
         signer.sign.assert_not_called()
@@ -32,7 +32,7 @@ class TestSign:
             required_components=(Component("@method"),) if optional else (component,),
             optional_components=(component,) if optional else (),
         )
-        signer = Mock()
+        signer = Mock(key_id="test-key", algorithm="ed25519")
         with pytest.raises(ValueError, match="OPTIONS request-target without a path is not supported"):
             sign(message, signer, policy=policy)
         signer.sign.assert_not_called()
@@ -45,17 +45,9 @@ class TestSign:
         sign(message, signer, policy=policy)
         assert signer.sign.call_args.args[0].startswith(b'"@request-target": /\n')
 
-    def test_unknown_structured_field_type_rejected(self):
-        message = HTTPRequest("GET", "https://example.com/", (HeaderField("X-Unregistered", "item=1"),))
-        policy = SigningPolicy(required_components=(Component("x-unregistered", (("sf", True),)),))
-        signer = Mock()
-        with pytest.raises(ValueError, match="Unknown Structured Field type"):
-            sign(message, signer, policy=policy)
-        signer.sign.assert_not_called()
-
     @pytest.mark.parametrize("body", ("text", 42, object()))
     def test_invalid_body_type_rejected(self, body):
-        signer = Mock()
+        signer = Mock(key_id="test-key", algorithm="ed25519")
         with pytest.raises(TypeError, match="Content digest requires bytes or a seekable binary stream"):
             sign(HTTPRequest("POST", "https://example.com/", (), body), signer)
         signer.sign.assert_not_called()
